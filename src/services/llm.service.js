@@ -557,6 +557,7 @@ class LLMService {
         }
       };
     } catch (error) {
+      if (this.provider !== 'gemini') throw error;
       logger.warn('Streaming text failed, falling back to non-streaming', {
         error: error.message,
         requestId: this.requestCount
@@ -1135,6 +1136,7 @@ Return only the candidate's answer or the exact [NO_RESPONSE] marker. Never expl
         }
       };
     } catch (error) {
+      if (this.provider !== 'gemini') throw error;
       logger.warn('Streaming transcription failed, falling back to non-streaming', {
         error: error.message,
         requestId: this.requestCount

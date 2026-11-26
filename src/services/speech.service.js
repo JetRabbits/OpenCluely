@@ -1910,7 +1910,15 @@ class SpeechService extends EventEmitter {
       'to be continued',
       'subtitles by the amara org community'
     ]);
-    return HALLUCINATIONS.has(normalized);
+    if (HALLUCINATIONS.has(normalized)) {
+      return true;
+    }
+
+    // Whisper often invents video-credit lines from low-volume or silent audio.
+    // These are transcription artifacts rather than useful spoken requests.
+    const russianSubtitleCredit = /^субтитры (?:сделал|делал|создал|созданы|предоставлены|от) [\p{L}\p{N}_ -]{1,64}$/u;
+    const englishSubtitleCredit = /^subtitles? (?:made|created|provided|by) [\p{L}\p{N}_ -]{1,64}$/u;
+    return russianSubtitleCredit.test(normalized) || englishSubtitleCredit.test(normalized);
   }
 
   async _transcribeWhisperBuffer(audioBuffer) {

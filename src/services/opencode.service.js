@@ -43,9 +43,14 @@ function getAuthHeader(password) {
 
 function directRequest(url, { method = 'GET', headers = {}, body, signal } = {}) {
   const target = new URL(url);
+  if (target.hostname === 'localhost') target.hostname = '127.0.0.1';
   const transport = target.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
-    const request = transport.request(target, { method, headers }, response => {
+    const request = transport.request(target, {
+      method,
+      headers,
+      ...(target.hostname === '127.0.0.1' ? { family: 4, autoSelectFamily: false } : {})
+    }, response => {
       resolve({
         status: response.statusCode || 0,
         ok: response.statusCode >= 200 && response.statusCode < 300,
@@ -62,6 +67,10 @@ function directRequest(url, { method = 'GET', headers = {}, body, signal } = {})
     else signal?.addEventListener('abort', abort, { once: true });
     request.once('error', error => {
       signal?.removeEventListener('abort', abort);
+      const nestedErrors = Array.isArray(error.errors)
+        ? error.errors.map(item => `${item.code || item.name || 'error'}${item.address ? ` ${item.address}` : ''}${item.port ? `:${item.port}` : ''}`).join(', ')
+        : '';
+      error.message = `OpenCode HTTP ${method} ${target.origin}${target.pathname} failed: ${nestedErrors || error.code || error.message || error.name}`;
       reject(error);
     });
     request.once('close', () => signal?.removeEventListener('abort', abort));
