@@ -4,8 +4,6 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     // Get DOM elements
-    const closeButton = document.getElementById('closeButton');
-    const quitButton = document.getElementById('quitButton');
     const speechProviderSelect = document.getElementById('speechProvider');
     const azureKeyInput = document.getElementById('azureKey');
     const azureRegionInput = document.getElementById('azureRegion');
@@ -48,39 +46,6 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
     };
-
-    // Close button handler
-    if (closeButton) {
-        closeButton.addEventListener('click', () => {
-            window.api.send('close-settings');
-        });
-    }
-
-    // Quit button handler with multiple attempts
-    if (quitButton) {
-        quitButton.addEventListener('click', () => {
-            try {
-                // Try multiple ways to quit the app
-                if (window.api && window.api.send) {
-                    window.api.send('quit-app');
-                }
-                
-                // Also try the electron API if available
-                if (window.electronAPI && window.electronAPI.quit) {
-                    window.electronAPI.quit();
-                }
-                
-                // Fallback: close the window
-                setTimeout(() => {
-                    window.close();
-                }, 500);
-                
-            } catch (error) {
-                console.error('Error quitting app:', error);
-                window.close();
-            }
-        });
-    }
 
     // Function to load settings into UI
     const loadSettingsIntoUI = (settings) => {
