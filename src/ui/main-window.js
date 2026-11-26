@@ -270,6 +270,8 @@ class MainWindowUI {
         this.statusDot = document.getElementById('statusDot');
         this.skillIndicator = document.getElementById('skillIndicator');
         this.settingsIndicator = document.getElementById('settingsIndicator'); // Optional
+        this.responseOpacitySlider = document.getElementById('responseOpacitySlider');
+        this.responseOpacityValue = document.getElementById('responseOpacityValue');
         this.micButton = document.getElementById('micButton');
     this.infoButton = document.getElementById('infoButton');
     this.shortcutsPopover = document.getElementById('shortcutsPopover');
@@ -300,6 +302,33 @@ class MainWindowUI {
             this.settingsIndicator.addEventListener('click', () => {
                 if (this.isInteractive) {
                     this.openSettings();
+                }
+            });
+        }
+
+        if (this.responseOpacitySlider) {
+            if (window.electronAPI && window.electronAPI.getSettings) {
+                window.electronAPI.getSettings().then(settings => {
+                    const value = Math.max(20, Math.min(100, Number(settings.llmResponseOpacity) || 100));
+                    this.responseOpacitySlider.value = String(value);
+                    if (this.responseOpacityValue) this.responseOpacityValue.textContent = `${value}%`;
+                }).catch(error => logger.warn('Could not load response opacity setting', { error: error.message }));
+            }
+
+            this.responseOpacitySlider.addEventListener('input', () => {
+                const value = this.responseOpacitySlider.value;
+                if (this.responseOpacityValue) this.responseOpacityValue.textContent = `${value}%`;
+                if (window.electronAPI && window.electronAPI.previewLLMResponseOpacity) {
+                    window.electronAPI.previewLLMResponseOpacity(value)
+                        .catch(error => logger.warn('Could not preview response opacity', { error: error.message }));
+                }
+            });
+
+            this.responseOpacitySlider.addEventListener('change', () => {
+                if (window.electronAPI && window.electronAPI.saveSettings) {
+                    window.electronAPI.saveSettings({
+                        llmResponseOpacity: this.responseOpacitySlider.value
+                    }).catch(error => logger.warn('Could not save response opacity', { error: error.message }));
                 }
             });
         }
