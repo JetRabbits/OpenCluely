@@ -167,7 +167,7 @@ async function listModels() {
       }
       const models = [...new Set(stdout.split(/\r?\n/)
         .map(line => line.trim())
-        .filter(line => /^openai\/[A-Za-z0-9._:-]+$/.test(line)))];
+        .filter(line => /^[A-Za-z0-9._-]+\/[A-Za-z0-9._:/-]+$/.test(line)))];
       resolve({ success: true, models });
     });
   });
@@ -262,8 +262,8 @@ async function subscribeToSession(server, sessionID, signal, onDelta) {
 }
 
 async function complete(request, model = DEFAULT_MODEL, onDelta = null) {
-  if (typeof model !== 'string' || !/^openai\/[A-Za-z0-9._:-]+$/.test(model)) {
-    throw new Error('Choose an OpenAI model from the OpenCode model list.');
+  if (typeof model !== 'string' || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._:/-]+$/.test(model)) {
+    throw new Error('Choose a model from the OpenCode model list.');
   }
   const { text, files } = getPromptParts(request);
   if (!text.trim()) throw new Error('OpenCode request has no text or image content.');
@@ -282,8 +282,8 @@ async function complete(request, model = DEFAULT_MODEL, onDelta = null) {
         title: 'OpenCluely response',
         location: { directory: workspace },
         model: {
-          providerID: 'openai',
-          id: model.slice('openai/'.length)
+          providerID: model.slice(0, model.indexOf('/')),
+          id: model.slice(model.indexOf('/') + 1)
         }
       },
       signal: AbortSignal.timeout(10000)

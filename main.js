@@ -1915,7 +1915,7 @@ class ApplicationController {
       }
       if (settings.openCodeModel !== undefined) {
         const model = String(settings.openCodeModel);
-        if (/^openai\/[A-Za-z0-9._:-]+$/.test(model)) {
+        if (/^[A-Za-z0-9._-]+\/[A-Za-z0-9._:/-]+$/.test(model)) {
           userSettings.set("openCodeModel", model);
         }
       }

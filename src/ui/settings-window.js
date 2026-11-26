@@ -59,22 +59,32 @@ document.addEventListener('DOMContentLoaded', () => {
             const models = Array.isArray(result?.models) ? result.models : [];
             const selected = selectedModel || 'openai/gpt-6.1-terra-fast';
             openCodeModelSelect.replaceChildren();
+            const groups = new Map();
             models.forEach(model => {
+                const separator = model.indexOf('/');
+                const provider = model.slice(0, separator);
+                let group = groups.get(provider);
+                if (!group) {
+                    group = document.createElement('optgroup');
+                    group.label = provider;
+                    groups.set(provider, group);
+                    openCodeModelSelect.appendChild(group);
+                }
                 const option = document.createElement('option');
                 option.value = model;
-                option.textContent = model.replace(/^openai\//, '');
-                openCodeModelSelect.appendChild(option);
+                option.textContent = model.slice(separator + 1);
+                group.appendChild(option);
             });
             if (selected && !models.includes(selected)) {
                 const option = document.createElement('option');
                 option.value = selected;
-                option.textContent = `${selected.replace(/^openai\//, '')} (saved)`;
+                option.textContent = `${selected} (saved)`;
                 openCodeModelSelect.appendChild(option);
             }
             if (selected) openCodeModelSelect.value = selected;
             if (openCodeModelsStatus) {
                 openCodeModelsStatus.textContent = result?.success
-                    ? `${models.length} OpenAI models found`
+                    ? `${models.length} OpenCode models found`
                     : (result?.error || 'Could not load OpenCode models');
             }
         } catch (error) {
@@ -108,7 +118,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (![...openCodeModelSelect.options].some(option => option.value === selectedModel)) {
                 const option = document.createElement('option');
                 option.value = selectedModel;
-                option.textContent = `${selectedModel.replace(/^openai\//, '')} (saved)`;
+                option.textContent = `${selectedModel} (saved)`;
                 openCodeModelSelect.appendChild(option);
             }
             openCodeModelSelect.value = selectedModel;
