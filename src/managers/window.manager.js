@@ -1176,23 +1176,10 @@ class WindowManager {
       return this.llmResponseOpacity;
     }
     this.llmResponseOpacity = Math.max(20, Math.min(100, Math.round(value)));
-    const llmWindow = this.windows.get('llmResponse');
-    if (llmWindow && !llmWindow.isDestroyed()) {
-      // Keep text fully opaque and adjust only the overlay surface; native
-      // window opacity also fades text and controls, making answers hard to read.
-      llmWindow.setOpacity(1);
-      if (!llmWindow.webContents.isDestroyed()) {
-        llmWindow.webContents.executeJavaScript(
-          `(() => {
-            const frame = document.getElementById('response-frame');
-            if (frame && frame.contentDocument) {
-              frame.contentDocument.documentElement.style.setProperty('--response-opacity', '${this.llmResponseOpacity / 100}');
-            }
-          })()`
-        ).catch((error) => {
-          logger.warn('Could not apply LLM response opacity to page', { error: error.message });
-        });
-      }
+    const workspace = this.windows.get('main');
+    if (workspace && !workspace.isDestroyed()) {
+      // Native window opacity affects every pane in the unified workspace.
+      workspace.setOpacity(this.llmResponseOpacity / 100);
     }
     return this.llmResponseOpacity;
   }

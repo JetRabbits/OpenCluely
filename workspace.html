@@ -93,13 +93,6 @@
       }
 
       tabs.forEach(tab => tab.addEventListener('click', () => selectTab(tab.dataset.tab)));
-      document.getElementById('response-frame').addEventListener('load', () => {
-        window.electronAPI.getSettings().then(settings => {
-          const opacity = Math.max(20, Math.min(100, Number(settings.llmResponseOpacity) || 100));
-          document.getElementById('response-frame').contentDocument.documentElement
-            .style.setProperty('--response-opacity', String(opacity / 100));
-        }).catch(() => {});
-      });
       window.electronAPI.receive('workspace-select-tab', (_event, name) => selectTab(name));
 
       [
