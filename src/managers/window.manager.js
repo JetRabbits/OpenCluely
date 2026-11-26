@@ -475,12 +475,20 @@ class WindowManager {
 
   applyStealthMeasures(window, type) {
     if (this.isTabbedWorkspace && type === 'main') {
-      // The unified workspace must behave like a normal desktop app window
-      // and remain capturable by conferencing/screen-sharing software.
-      window.setAlwaysOnTop(false);
-      window.setVisibleOnAllWorkspaces(false);
-      window.setSkipTaskbar(false);
-      try { window.setContentProtection(false); } catch (_) {}
+      // Keep the unified workspace as a local overlay: it stays above other
+      // windows but is excluded from system screenshots and screen shares.
+      try {
+        if (process.platform === 'darwin') {
+          window.setAlwaysOnTop(true, 'screen-saver', 2);
+        } else {
+          window.setAlwaysOnTop(true);
+        }
+      } catch (_) {
+        try { window.setAlwaysOnTop(true); } catch (_) {}
+      }
+      window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      window.setSkipTaskbar(true);
+      try { window.setContentProtection(true); } catch (_) {}
       return;
     }
 
