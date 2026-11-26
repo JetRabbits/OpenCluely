@@ -1,4 +1,6 @@
 const { spawn } = require('child_process');
+const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -37,6 +39,35 @@ function getAuthHeader(password) {
   return {
     Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`
   };
+}
+
+function directRequest(url, { method = 'GET', headers = {}, body, signal } = {}) {
+  const target = new URL(url);
+  const transport = target.protocol === 'https:' ? https : http;
+  return new Promise((resolve, reject) => {
+    const request = transport.request(target, { method, headers }, response => {
+      resolve({
+        status: response.statusCode || 0,
+        ok: response.statusCode >= 200 && response.statusCode < 300,
+        body: response,
+        text: async () => {
+          const chunks = [];
+          for await (const chunk of response) chunks.push(Buffer.from(chunk));
+          return Buffer.concat(chunks).toString('utf8');
+        }
+      });
+    });
+    const abort = () => request.destroy(signal.reason || new Error('OpenCode request aborted.'));
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
+    request.once('error', error => {
+      signal?.removeEventListener('abort', abort);
+      reject(error);
+    });
+    request.once('close', () => signal?.removeEventListener('abort', abort));
+    if (body !== undefined) request.write(body);
+    request.end();
+  });
 }
 
 async function ensureServer() {
@@ -84,7 +115,7 @@ async function ensureServer() {
     }
 
     const server = { baseUrl, password };
-    const response = await fetch(`${baseUrl}/api/info`, {
+    const response = await directRequest(`${baseUrl}/api/info`, {
       headers: getAuthHeader(password),
       signal: AbortSignal.timeout(2500)
     });
@@ -94,6 +125,7 @@ async function ensureServer() {
     if (!response.ok) {
       throw new Error(`OpenCode service returned HTTP ${response.status} at ${baseUrl}.`);
     }
+    await response.text();
     return server;
   })().catch(error => {
     serverPromise = null;
@@ -104,11 +136,14 @@ async function ensureServer() {
 }
 
 async function apiRequest(server, pathname, { method = 'GET', body, signal } = {}) {
-  const response = await fetch(`${server.baseUrl}${pathname}`, {
+  const response = await directRequest(`${server.baseUrl}${pathname}`, {
     method,
     headers: {
       ...getAuthHeader(server.password),
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {})
+      ...(body !== undefined ? {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(JSON.stringify(body))
+      } : {})
     },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal
@@ -195,7 +230,7 @@ function getPromptParts(request) {
 }
 
 async function subscribeToSession(server, sessionID, signal, onDelta) {
-  const response = await fetch(`${server.baseUrl}/api/event`, {
+  const response = await directRequest(`${server.baseUrl}/api/event`, {
     headers: {
       ...getAuthHeader(server.password),
       Accept: 'text/event-stream'
@@ -206,7 +241,6 @@ async function subscribeToSession(server, sessionID, signal, onDelta) {
     throw new Error(`Could not subscribe to OpenCode events (HTTP ${response.status}).`);
   }
 
-  const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = '';
   let fullText = '';
@@ -231,21 +265,19 @@ async function subscribeToSession(server, sessionID, signal, onDelta) {
   };
 
   try {
-    while (true) {
-      const { value, done } = await reader.read();
-      pending += decoder.decode(value || new Uint8Array(), { stream: !done });
+    for await (const value of response.body) {
+      pending += decoder.decode(value, { stream: true });
       const lines = pending.split(/\r?\n/);
       pending = lines.pop() || '';
       for (const line of lines) {
         if (handleLine(line)) {
-          await reader.cancel().catch(() => {});
+          response.body.destroy();
           return fullText;
         }
       }
-      if (done) break;
     }
   } finally {
-    reader.releaseLock();
+    response.body.destroy();
   }
   throw new Error('OpenCode event stream closed before the response completed.');
 }
