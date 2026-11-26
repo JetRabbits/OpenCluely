@@ -1,15 +1,14 @@
 const { spawn } = require('child_process');
-const crypto = require('crypto');
 const fs = require('fs');
-const net = require('net');
 const os = require('os');
 const path = require('path');
+const { promisify } = require('util');
 
 const DEFAULT_TIMEOUT_MS = 120000;
 const DEFAULT_MODEL = 'openai/gpt-6.1-terra-fast';
+const execFile = promisify(require('child_process').execFile);
 
 let serverPromise = null;
-let localServer = null;
 
 function findOpenCodeBinary() {
   const candidates = [
@@ -40,17 +39,6 @@ function getAuthHeader(password) {
   };
 }
 
-async function reservePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(error => error ? reject(error) : resolve(port));
-    });
-  });
-}
-
 async function ensureServer() {
   if (process.env.OPENCODE_SERVER_URL) {
     return {
@@ -66,46 +54,47 @@ async function ensureServer() {
       throw new Error('OpenCode CLI was not found. Install it or set OPENCODE_CLI_PATH.');
     }
 
-    const port = await reservePort();
-    const password = crypto.randomBytes(32).toString('base64url');
-    const baseUrl = `http://127.0.0.1:${port}`;
-    const child = spawn(binary, ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--log-level', 'error'], {
+    // Connect to the user's already-running `opencode service`; never launch
+    // another server (which would have a different port and generated password).
+    const { stdout } = await execFile(binary, ['service', 'status'], {
       cwd: os.homedir(),
-      env: { ...process.env, OPENCODE_PASSWORD: password },
-      stdio: ['ignore', 'ignore', 'ignore'],
-      windowsHide: true
+      env: process.env,
+      windowsHide: true,
+      timeout: 5000,
+      maxBuffer: 16 * 1024
     });
-    localServer = { child, baseUrl, password };
-
-    child.once('error', () => {
-      if (localServer?.child === child) localServer = null;
-      serverPromise = null;
-    });
-    child.once('exit', () => {
-      if (localServer?.child === child) localServer = null;
-      serverPromise = null;
-    });
-
-    const deadline = Date.now() + 20000;
-    let lastError = null;
-    while (Date.now() < deadline) {
-      if (child.exitCode !== null) {
-        throw new Error(`OpenCode server exited during startup (code ${child.exitCode}).`);
-      }
-      try {
-        const response = await fetch(`${baseUrl}/api/info`, {
-          headers: getAuthHeader(password),
-          signal: AbortSignal.timeout(1500)
-        });
-        if (response.ok) return { baseUrl, password };
-        lastError = new Error(`OpenCode server returned HTTP ${response.status}`);
-      } catch (error) {
-        lastError = error;
-      }
-      await new Promise(resolve => setTimeout(resolve, 150));
+    const baseUrl = stdout.trim().split(/\r?\n/).find(line => /^https?:\/\//i.test(line))?.replace(/\/+$/, '');
+    if (!baseUrl) {
+      throw new Error('The OpenCode background service is not running. Start it with `opencode service start`.');
     }
-    child.kill('SIGTERM');
-    throw new Error(`OpenCode server did not become ready: ${lastError?.message || 'timeout'}`);
+
+    const configRoot = process.env.XDG_CONFIG_HOME ||
+      (process.platform === 'win32'
+        ? (process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'))
+        : path.join(os.homedir(), '.config'));
+    const serviceConfigPath = path.join(configRoot, 'opencode', 'service.json');
+    let password = process.env.OPENCODE_PASSWORD || process.env.OPENCODE_SERVER_PASSWORD || '';
+    if (!password) {
+      try {
+        const serviceConfig = JSON.parse(await fs.promises.readFile(serviceConfigPath, 'utf8'));
+        password = typeof serviceConfig.password === 'string' ? serviceConfig.password : '';
+      } catch (_) {
+        // A passwordless service can still be used; /api/info verifies access below.
+      }
+    }
+
+    const server = { baseUrl, password };
+    const response = await fetch(`${baseUrl}/api/info`, {
+      headers: getAuthHeader(password),
+      signal: AbortSignal.timeout(2500)
+    });
+    if (response.status === 401) {
+      throw new Error(`OpenCode service authentication failed. Check ${serviceConfigPath} or OPENCODE_PASSWORD.`);
+    }
+    if (!response.ok) {
+      throw new Error(`OpenCode service returned HTTP ${response.status} at ${baseUrl}.`);
+    }
+    return server;
   })().catch(error => {
     serverPromise = null;
     throw error;
@@ -321,10 +310,7 @@ async function complete(request, model = DEFAULT_MODEL, onDelta = null) {
 }
 
 function shutdown() {
-  if (localServer?.child && !localServer.child.killed) {
-    localServer.child.kill('SIGTERM');
-  }
-  localServer = null;
+  // The OpenCode service is owned by the user; only discard our cached handle.
   serverPromise = null;
 }
 

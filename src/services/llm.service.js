@@ -295,6 +295,7 @@ class LLMService {
           responseText = await this.executeRequest(request);
         }
       } catch (error) {
+        if (this.provider !== 'gemini') throw error;
         const secondaryLabel = preferAlternative ? 'primary SDK method' : 'alternative HTTPS method';
         logger.warn(`${preferAlternative ? 'Alternative' : 'Primary'} method failed, trying ${secondaryLabel}`, { error: error.message });
         const secondaryFn = preferAlternative ? this.executeRequest.bind(this) : this.executeAlternativeRequest.bind(this);
@@ -343,7 +344,7 @@ class LLMService {
         requestId: this.requestCount
       });
 
-      if (config.get('llm.gemini.fallbackEnabled')) {
+      if (this.provider === 'gemini' && config.get('llm.gemini.fallbackEnabled')) {
         return this.generateFallbackResponse('[image]', activeSkill);
       }
       throw error;
@@ -414,6 +415,7 @@ class LLMService {
         }
       };
     } catch (error) {
+      if (this.provider !== 'gemini') throw error;
       logger.warn('Streaming image analysis failed, falling back to non-streaming', {
         error: error.message,
         requestId: this.requestCount
@@ -456,6 +458,7 @@ class LLMService {
           response = await this.executeRequest(geminiRequest);
         }
       } catch (error) {
+        if (this.provider !== 'gemini') throw error;
         const secondaryLabel = preferAlternative ? 'primary SDK method' : 'alternative HTTPS method';
         logger.warn(`${preferAlternative ? 'Alternative' : 'Primary'} method failed, trying ${secondaryLabel}`, {
           error: error.message,
@@ -506,7 +509,7 @@ class LLMService {
         requestId: this.requestCount
       });
 
-      if (config.get('llm.gemini.fallbackEnabled')) {
+      if (this.provider === 'gemini' && config.get('llm.gemini.fallbackEnabled')) {
         return this.generateFallbackResponse(text, activeSkill);
       }
 
@@ -591,6 +594,7 @@ class LLMService {
           response = await this.executeRequest(geminiRequest);
         }
       } catch (error) {
+        if (this.provider !== 'gemini') throw error;
         const secondaryLabel = preferAlternative ? 'primary SDK method' : 'alternative HTTPS method';
         logger.warn(`${preferAlternative ? 'Alternative' : 'Primary'} method failed, trying ${secondaryLabel}`, {
           error: error.message,
@@ -642,7 +646,7 @@ class LLMService {
         requestId: this.requestCount
       });
 
-      if (config.get('llm.gemini.fallbackEnabled')) {
+      if (this.provider === 'gemini' && config.get('llm.gemini.fallbackEnabled')) {
         return this.generateIntelligentFallbackResponse(text, activeSkill);
       }
       

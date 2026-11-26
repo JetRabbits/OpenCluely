@@ -285,12 +285,6 @@ class ApplicationController {
 
       this.starting = false;
       this.isReady = true;
-      if (llmService.provider === "opencode") {
-        openCodeService.startServer().catch(error => {
-          logger.warn("Could not warm up OpenCode API server", { error: error.message });
-        });
-      }
-
       // Launch the onboarding wizard if this is the first run.
       if (this.isFirstRun) {
         // Defer slightly so all windows finish loading before we pop
@@ -2005,11 +1999,6 @@ class ApplicationController {
         try {
           llmService.initializeClient();
           logger.info("LLM service reinitialized after AI configuration update");
-          if (llmService.provider === "opencode") {
-            openCodeService.startServer().catch(error => {
-              logger.warn("Could not start OpenCode API server", { error: error.message });
-            });
-          }
         } catch (e) {
           logger.warn("Failed to reinitialize LLM service after Gemini key update", {
             error: e.message
