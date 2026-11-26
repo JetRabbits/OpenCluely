@@ -10,25 +10,26 @@
       body {
         margin: 0;
         padding: 0;
-        width: fit-content;
-        height: fit-content;
+        width: 100%;
+        height: 100%;
+        box-sizing: border-box;
         background: transparent;
         -webkit-app-region: no-drag;
       }
 
   .command-tab {
-        height: 28px;
+        height: 100%;
         background: linear-gradient(
           135deg,
           rgba(0, 0, 0, 0.4) 0%,
           rgba(20, 20, 20, 0.5) 100%
         );
         backdrop-filter: blur(20px);
-        border-radius: 8px;
+        border-radius: 0;
         display: flex;
         align-items: center;
-        justify-content: center;
-        gap: 16px;
+        justify-content: space-between;
+        gap: 10px;
         padding: 0 12px;
         color: rgba(255, 255, 255, 0.9);
         font-size: 11px;
@@ -37,7 +38,8 @@
         flex-wrap: nowrap;
         overflow: visible;
         border: 1px solid rgba(255, 255, 255, 0.15);
-  width: 100%;
+        width: 100%;
+        box-sizing: border-box;
   /* Allow horizontal collapse to approximately one icon's width */
   min-width: 60px;
       }
