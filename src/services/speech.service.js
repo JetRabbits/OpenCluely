@@ -351,9 +351,11 @@ if (typeof window === 'undefined') {
   global.navigator = global.window.navigator;
   global.AudioContext = global.window.AudioContext;
   global.webkitAudioContext = global.window.webkitAudioContext;
-  global.URL = global.window.URL;
-  global.Blob = global.window.Blob;
-  global.File = global.window.File;
+  // Keep Node/Electron's native URL implementation. Overwriting it with the
+  // lightweight Azure SDK polyfill breaks local HTTP clients (e.g. OpenCode).
+  if (typeof global.URL === 'undefined') global.URL = global.window.URL;
+  if (typeof global.Blob === 'undefined') global.Blob = global.window.Blob;
+  if (typeof global.File === 'undefined') global.File = global.window.File;
 
   if (!global.performance) {
     global.performance = {
