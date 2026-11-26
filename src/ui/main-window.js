@@ -21,12 +21,11 @@ class MainWindowUI {
         this._audioContext = null;
         this._mediaStream = null;
         this._scriptNode = null;
+        this._captureMuteNode = null;
         this._captureInterval = null;
         
         // Define available skills for navigation
-        this.availableSkills = [
-            'dsa'
-        ];
+        this.availableSkills = ['dsa', 'react'];
         
         this.init();
     }
@@ -260,7 +259,9 @@ class MainWindowUI {
                     component: 'MainWindowUI'
                 });
                 
-                window.electronAPI.resizeWindow(width, height);
+                if (window.parent === window) {
+                    window.electronAPI.resizeWindow(width, height);
+                }
             }
         }, 100);
     }
@@ -288,24 +289,17 @@ class MainWindowUI {
             }
         });
 
-        // Skill indicator click handler toggles DSA skill
+        // Click the skill indicator to cycle between available skills.
         this.skillIndicator.addEventListener('click', () => {
             if (!this.isInteractive) return;
-            const newSkill = 'dsa';
-            if (window.electronAPI && window.electronAPI.updateActiveSkill) {
-                window.electronAPI.updateActiveSkill(newSkill).then(() => {
-                    this.handleSkillActivated(newSkill);
-                });
-            } else {
-                this.handleSkillActivated(newSkill);
-            }
+            this.navigateSkill(1);
         });
 
         // Check for required elements (settingsIndicator is optional)
         if (this.settingsIndicator) {
             this.settingsIndicator.addEventListener('click', () => {
                 if (this.isInteractive) {
-                    this.showSettingsMenu();
+                    this.openSettings();
                 }
             });
         }
@@ -367,7 +361,9 @@ class MainWindowUI {
                     const commandTab = document.querySelector('.command-tab');
                     if (commandTab && window.electronAPI && window.electronAPI.resizeWindow) {
                         const rect = commandTab.getBoundingClientRect();
-                        window.electronAPI.resizeWindow(Math.ceil(rect.width), Math.ceil(rect.height));
+                        if (window.parent === window) {
+                            window.electronAPI.resizeWindow(Math.ceil(rect.width), Math.ceil(rect.height));
+                        }
                     }
                 }, 50);
             });
@@ -412,6 +408,18 @@ class MainWindowUI {
             document.addEventListener('keydown', (e) => {
                 if (e.key === 'Escape' && this.shortcutsPopover && this.shortcutsPopover.classList.contains('is-open')) {
                     this.hideShortcutsPopover();
+                }
+            });
+        }
+
+        // Exit / Quit application button
+        this.exitButton = document.getElementById('exitButton');
+        if (this.exitButton) {
+            this.exitButton.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (window.electronAPI && window.electronAPI.quit) {
+                    window.electronAPI.quit();
                 }
             });
         }
@@ -520,6 +528,7 @@ class MainWindowUI {
         const skill = data.skill || data.metadata?.skill || 'General';
         const skillNames = {
             'dsa': 'DSA',
+            'react': 'React',
             'behavioral': 'Behavioral', 
             'sales': 'Sales',
             'presentation': 'Presentation',
@@ -680,6 +689,24 @@ class MainWindowUI {
         try {
             this._stopRendererAudioCapture();
 
+            // Check macOS TCC permission in the main process first. Ask only
+            // while permission is undetermined; a granted permission must not
+            // cause another system dialog on subsequent recording sessions.
+            const currentPlatform = (
+                (navigator.userAgentData && navigator.userAgentData.platform) ||
+                navigator.platform ||
+                ''
+            ).toLowerCase();
+            if (currentPlatform.includes('mac') && window.electronAPI?.ensureMicrophoneAccess) {
+                const permission = await window.electronAPI.ensureMicrophoneAccess();
+                if (!permission?.granted) {
+                    const suffix = permission?.status === 'denied' || permission?.status === 'restricted'
+                        ? ' Allow microphone access in System Settings → Privacy & Security → Microphone.'
+                        : '';
+                    throw new Error(`Microphone access is not available.${suffix}`);
+                }
+            }
+
             const stream = await navigator.mediaDevices.getUserMedia({
                 audio: {
                     echoCancellation: true,
@@ -699,6 +726,9 @@ class MainWindowUI {
             const bufferSize = 4096;
             const scriptNode = audioContext.createScriptProcessor(bufferSize, 1, 1);
             this._scriptNode = scriptNode;
+            const muteNode = audioContext.createGain();
+            muteNode.gain.value = 0;
+            this._captureMuteNode = muteNode;
 
             scriptNode.onaudioprocess = (event) => {
                 if (!this.isRecording || !window.electronAPI || !window.electronAPI.sendAudioChunk) {
@@ -714,7 +744,11 @@ class MainWindowUI {
             };
 
             source.connect(scriptNode);
-            scriptNode.connect(audioContext.destination);
+            // ScriptProcessorNode must remain connected to run its callback,
+            // but sending captured mic audio straight to the speakers creates
+            // audible loopback/echo. Keep the graph alive through a silent gain.
+            scriptNode.connect(muteNode);
+            muteNode.connect(audioContext.destination);
 
             logger.info('Renderer audio capture started', { component: 'MainWindowUI' });
         } catch (error) {
@@ -735,6 +769,10 @@ class MainWindowUI {
                 this._scriptNode.disconnect();
                 this._scriptNode.onaudioprocess = null;
                 this._scriptNode = null;
+            }
+            if (this._captureMuteNode) {
+                this._captureMuteNode.disconnect();
+                this._captureMuteNode = null;
             }
             if (this._mediaStream) {
                 this._mediaStream.getTracks().forEach((track) => track.stop());
@@ -759,6 +797,7 @@ class MainWindowUI {
     updateSkillIndicator() {
         const skillNames = {
             'dsa': 'DSA',
+            'react': 'React',
             'behavioral': 'Behavioral', 
             'sales': 'Sales',
             'presentation': 'Presentation',
@@ -872,6 +911,7 @@ class MainWindowUI {
     showSkillChangeNotification(skill, direction) {
         const skillNames = {
             'dsa': 'DSA',
+            'react': 'React',
             'behavioral': 'Behavioral', 
             'sales': 'Sales',
             'presentation': 'Presentation',

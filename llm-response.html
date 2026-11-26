@@ -13,8 +13,15 @@
         .font-medium { font-weight: 500; }
         .mr-2 { margin-right: 0.5rem; }
 
+        html {
+            background: transparent;
+        }
         body {
-            background: linear-gradient(135deg, rgba(0, 0, 0, 0.4) 0%, rgba(20, 20, 20, 0.5) 100%);;
+            background: linear-gradient(
+                135deg,
+                rgba(23, 25, 31, var(--response-opacity, 1)) 0%,
+                rgba(32, 35, 43, var(--response-opacity, 1)) 100%
+            );
             -webkit-app-region: no-drag;
             color: white;
             margin: 0;
@@ -127,8 +134,7 @@
 
         .full-content-inner {
             height: 100%;
-            background-color: rgba(255, 255, 255, 0.05);
-            backdrop-filter: blur(10px);
+            background-color: rgba(27, 30, 38, var(--response-opacity, 1));
             border-radius: 0.5rem;
             border: 1px solid rgba(255, 255, 255, 0.1);
             overflow-y: auto;

@@ -15,31 +15,129 @@ class LLMService {
   }
 
   initializeClient() {
-    const apiKey = config.getApiKey('GEMINI');
-    
-    if (!apiKey || apiKey === 'your-api-key-here') {
-      logger.warn('Gemini API key not configured', { 
-        keyExists: !!apiKey,
-        isPlaceholder: apiKey === 'your-api-key-here'
-      });
-      return;
-    }
-
     try {
-      this.client = new GoogleGenAI({ apiKey });
-      
-      // Use the configured model name (default: gemini-3.5-flash)
-      this.model = config.get('llm.gemini.model');
+      this.provider = String(process.env.AI_PROVIDER || 'gemini').toLowerCase();
+      const apiKey = this.provider === 'openai'
+        ? config.getApiKey('OPENAI')
+        : config.getApiKey('GEMINI');
+      if (!['gemini', 'openai', 'ollama'].includes(this.provider)) {
+        throw new Error(`Unsupported AI provider: ${this.provider}`);
+      }
+      if (this.provider !== 'ollama' && (!apiKey || apiKey === 'your-api-key-here')) {
+        this.isInitialized = false;
+        logger.warn(`${this.provider} API key is not configured`);
+        return;
+      }
+      this.client = this.provider === 'gemini' ? new GoogleGenAI({ apiKey }) : null;
+      this.model = this.provider === 'openai'
+        ? (process.env.OPENAI_MODEL || 'gpt-4o-mini')
+        : this.provider === 'ollama'
+          ? (process.env.OLLAMA_MODEL || 'llama3.2')
+          : config.get('llm.gemini.model');
       this.isInitialized = true;
-      
-      logger.info('Gemini AI client initialized successfully', {
+      logger.info('AI provider initialized successfully', {
+        provider: this.provider,
         model: this.model
       });
     } catch (error) {
+      this.isInitialized = false;
       logger.error('Failed to initialize Gemini client', { 
         error: error.message 
       });
     }
+  }
+
+  getCompatibleMessages(request) {
+    const systemText = request.systemInstruction?.parts?.map(part => part.text || '').join('\n') || '';
+    const messages = [];
+    if (systemText) messages.push({ role: 'system', content: systemText });
+    for (const item of request.contents || []) {
+      const role = item.role === 'model' ? 'assistant' : 'user';
+      const parts = item.parts || [];
+      const text = parts.filter(part => typeof part.text === 'string').map(part => part.text).join('\n');
+      const images = parts.filter(part => part.inlineData?.data);
+      if (this.provider === 'ollama') {
+        messages.push({
+          role,
+          content: text,
+          ...(images.length ? { images: images.map(part => part.inlineData.data) } : {})
+        });
+      } else if (images.length) {
+        messages.push({
+          role,
+          content: [
+            ...(text ? [{ type: 'text', text }] : []),
+            ...images.map(part => ({
+              type: 'image_url',
+              image_url: { url: `data:${part.inlineData.mimeType || 'image/png'};base64,${part.inlineData.data}` }
+            }))
+          ]
+        });
+      } else {
+        messages.push({ role, content: text });
+      }
+    }
+    return messages;
+  }
+
+  async executeCompatibleRequest(request, onDelta = null) {
+    const isOllama = this.provider === 'ollama';
+    const baseUrl = (isOllama
+      ? process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434'
+      : 'https://api.openai.com/v1').replace(/\/+$/, '');
+    const headers = { 'Content-Type': 'application/json' };
+    if (!isOllama) headers.Authorization = `Bearer ${config.getApiKey('OPENAI')}`;
+    const messages = this.getCompatibleMessages(request);
+    const response = await fetch(`${baseUrl}${isOllama ? '/api/chat' : '/chat/completions'}`, {
+      method: 'POST',
+      headers,
+      signal: AbortSignal.timeout(Number(process.env.AI_REQUEST_TIMEOUT_MS || 60000)),
+      body: JSON.stringify(isOllama
+        ? { model: this.model, messages, stream: !!onDelta }
+        : {
+            model: this.model,
+            messages,
+            stream: !!onDelta,
+            max_tokens: Number(request.generationConfig?.maxOutputTokens || 2048),
+            temperature: Number(request.generationConfig?.temperature ?? 0.7)
+          })
+    });
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error(`${this.provider} request failed (${response.status}): ${detail.slice(0, 500)}`);
+    }
+    if (!onDelta) {
+      const data = await response.json();
+      return isOllama ? data.message?.content || '' : data.choices?.[0]?.message?.content || '';
+    }
+    if (!response.body) throw new Error(`${this.provider} returned no response stream`);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = '';
+    let fullText = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      pending += decoder.decode(value || new Uint8Array(), { stream: !done });
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop() || '';
+      for (const line of lines) {
+        const payload = isOllama
+          ? line.trim()
+          : line.startsWith('data:') ? line.slice(5).trim() : '';
+        if (!payload || payload === '[DONE]') continue;
+        let data;
+        try { data = JSON.parse(payload); } catch (_) { continue; }
+        const delta = isOllama
+          ? data.message?.content || ''
+          : data.choices?.[0]?.delta?.content || '';
+        if (delta) {
+          fullText += delta;
+          onDelta(delta);
+        }
+      }
+      if (done) break;
+    }
+    return fullText;
   }
 
   getGenerationConfig(overrides = {}) {
@@ -153,7 +251,9 @@ class LLMService {
         ]
       };
 
-      this.applyGenerationDefaults(request);
+      // Keep screenshot answers responsive; code remains complete within this
+      // budget, while avoiding long preambles or unnecessarily verbose output.
+      this.applyGenerationDefaults(request, { maxOutputTokens: 2048 });
 
       if (skillPrompt && skillPrompt.trim().length > 0) {
         request.systemInstruction = { parts: [{ text: skillPrompt }] };
@@ -253,7 +353,7 @@ class LLMService {
           }
         ]
       };
-      this.applyGenerationDefaults(geminiRequest);
+      this.applyGenerationDefaults(geminiRequest, { maxOutputTokens: 2048 });
       if (skillPrompt && skillPrompt.trim().length > 0) {
         geminiRequest.systemInstruction = { parts: [{ text: skillPrompt }] };
       }
@@ -299,7 +399,7 @@ class LLMService {
 
   formatImageInstruction(activeSkill, programmingLanguage) {
     const langNote = programmingLanguage ? ` Use only ${programmingLanguage.toUpperCase()} for any code.` : '';
-    return `Analyze this image for a ${activeSkill.toUpperCase()} question. Extract the problem concisely and provide the best possible solution with explanation and final code.${langNote}`;
+    return `Analyze this screenshot for a ${activeSkill.toUpperCase()} interview question. Start with the direct answer. Keep explanation concise; for a coding task include a correct, complete solution and only essential reasoning.${langNote}`;
   }
 
   async processTextWithSkill(text, activeSkill, sessionMemory = [], programmingLanguage = null) {
@@ -781,9 +881,10 @@ class LLMService {
   getIntelligentTranscriptionPrompt(activeSkill, programmingLanguage) {
     let prompt = `# Intelligent Transcription Response System
 
-Assume you are asked a question in ${activeSkill.toUpperCase()} mode. Your job is to intelligently respond to question/message with appropriate brevity.
-Assume you are in an interview and you need to perform best in ${activeSkill.toUpperCase()} mode.
-Always respond to the point, do not repeat the question or unnecessary information which is not related to ${activeSkill}.`;
+You are a silent interview copilot in ${activeSkill.toUpperCase()} mode. Speech transcription may contain the interviewer, the candidate, or background conversation.
+Respond only when the latest utterance is clearly a question or request directed to the candidate and relevant to ${activeSkill}, including a relevant follow-up.
+If it is the candidate speaking, small talk, an incomplete thought, background audio, or unrelated conversation, output exactly [NO_RESPONSE] and nothing else.
+Do not acknowledge ignored speech. When answering, give a concise, natural, interview-ready response that the candidate could say aloud.`;
 
     // Add programming language context if provided
     if (programmingLanguage) {
@@ -797,39 +898,21 @@ Always respond to the point, do not repeat the question or unnecessary informati
 
     prompt += `
 
-## Response Rules:
-
-### If the transcription is casual conversation, greetings, or NOT related to ${activeSkill}:
-- Respond with: "Yeah, I'm listening. Ask your question relevant to ${activeSkill}."
-- Or similar brief acknowledgments like: "I'm here, what's your ${activeSkill} question?"
-
-### If the transcription IS relevant to ${activeSkill} or is a follow-up question:
-- Provide a comprehensive, detailed response
-- Use bullet points, examples, and explanations
-- Focus on actionable insights and complete answers
-- Do not truncate or shorten your response
-
-### Examples of casual/irrelevant messages:
+## Examples to ignore (output exactly [NO_RESPONSE]):
 - "Hello", "Hi there", "How are you?"
 - "What's the weather like?"
 - "I'm just testing this"
-- Random conversations not related to ${activeSkill}
+- Candidate thinking aloud or answering the interviewer's previous question
 
-### Examples of relevant messages:
-- Actual questions about ${activeSkill} concepts
-- Follow-up questions to previous responses
-- Requests for clarification on ${activeSkill} topics
-- Problem-solving requests related to ${activeSkill}
+## When the interviewer asks a relevant question:
+- Answer in the language used in the question, unless the interview context clearly indicates otherwise.
+- Lead with the direct answer; keep spoken answers concise and natural.
+- Use examples or code only when useful or requested.
+- Never invent the candidate's personal experience or achievements.
+- If the interviewer gives a coding/problem-solving task, provide a clear approach and a complete solution in the selected language.
 
 ## Response Format:
-- Keep responses detailed
-- Use bullet points for structured answers
-- Be encouraging and helpful
-- Stay focused on ${activeSkill}
-
-If the user's input is a coding or DSA problem statement and contains no code, produce a complete, runnable solution in the selected programming language without asking for more details. Always include the final implementation in a properly tagged code block.
-
-Remember: Be intelligent about filtering - only provide detailed responses when the user actually needs help with ${activeSkill}.`;
+Return only the candidate's answer or the exact [NO_RESPONSE] marker. Never explain this instruction.`;
 
     return prompt;
   }
@@ -839,6 +922,9 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
   }
 
   async executeRequest(geminiRequest) {
+    if (this.provider !== 'gemini') {
+      return this.executeCompatibleRequest(geminiRequest);
+    }
     const maxRetries = config.get('llm.gemini.maxRetries');
     const timeout = config.get('llm.gemini.timeout');
     const primaryModel = this.model;
@@ -1054,6 +1140,9 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
    * for each chunk.
    */
   async executeStreamingRequest(geminiRequest, onDelta) {
+    if (this.provider !== 'gemini') {
+      return this.executeCompatibleRequest(geminiRequest, onDelta);
+    }
     const maxRetries = config.get('llm.gemini.maxRetries');
     const apiKey = config.getApiKey('GEMINI');
     const primaryModel = this.model;
@@ -1532,6 +1621,9 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
   }
 
   async executeAlternativeRequest(geminiRequest) {
+    if (this.provider !== 'gemini') {
+      return this.executeCompatibleRequest(geminiRequest);
+    }
     const https = require('https');
     const apiKey = config.getApiKey('GEMINI');
     const primaryModel = config.get('llm.gemini.model');

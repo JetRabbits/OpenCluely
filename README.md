@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/896a7140-1e85-405d-bfbe-e05c9f3a816b
 
 ## What it is
 
-OpenCluely is a desktop app for technical interviews and practice. It places a small overlay on your screen that recording and conferencing tools do not capture. You can speak a question or take a screenshot, and the AI answers in real time. The answer streams into a floating window and an optional chat panel, with clean code blocks and syntax highlighting.
+OpenCluely is a desktop app for technical interviews and practice. It places a small overlay on your screen that recording and conferencing tools do not capture. You can speak a question or take a screenshot, and the AI answers in real time. Voice answers can be generated automatically after a pause; unrelated conversation is suppressed. The answer streams into a floating window and an optional chat panel, with clean code blocks and syntax highlighting.
 
 It is free and open source. Processing stays on your machine, and the only thing that leaves your device is the request you send to the AI provider.
 
@@ -36,7 +36,9 @@ It is free and open source. Processing stays on your machine, and the only thing
 - **Hidden during screen share.** When a share starts, the app can hide every window on its own.
 - **Flexible local voice.** Choose manual start/stop capture or automatic voice-activity detection without fixed-timer sentence cuts.
 - **Configurable streamed answers.** Route voice replies to chat, the floating overlay, or both.
-- **Direct image analysis.** Screenshots go straight to Gemini for visual reasoning, with no slow OCR step in between.
+- **Multiple AI backends.** Choose Gemini, OpenAI, or a local Ollama model for text and image responses.
+- **Automatic interview answers.** Relevant interview questions are answered after a natural pause; small talk and unrelated speech are ignored.
+- **Direct image analysis.** Screenshots go straight to the selected vision-capable model, with no slow OCR step in between.
 - **Session memory.** The whole conversation is remembered, so follow-ups, edge cases, and optimizations keep their context.
 - **Language aware.** Tailored answers for C++, C, Python, Java, and JavaScript.
 - **Stealthy by design.** Runs under ordinary system names, ships with no telemetry, and keeps your session local.
@@ -77,9 +79,9 @@ If you would rather build from source, three steps are all it takes.
 
    The script installs Node dependencies, creates your `.env` from the example, sets up a local Whisper virtual environment, points the config at it, and launches the app.
 
-3. Add your Gemini key.
+3. Configure an AI provider.
 
-   On first launch the Settings window opens automatically. Get a free key from [Google AI Studio](https://aistudio.google.com/) and paste it in, or edit `.env` directly. Both work, and changes are picked up without a restart.
+   On first launch the Settings window opens automatically. Choose Gemini or OpenAI and add its API key, or install Ollama and choose a local model. Settings can also be edited in `.env`; changes are picked up without a restart.
 
 ### Platform notes
 
@@ -100,11 +102,17 @@ If you would rather build from source, three steps are all it takes.
 
 ## Configuration
 
-The setup script writes sensible defaults. The only required value is a Gemini API key.
+The setup script writes sensible defaults. Select an AI provider in Settings and configure its key if required. Ollama runs locally and does not need a cloud API key.
 
 ```bash
 # Required
 GEMINI_API_KEY=your_gemini_api_key_here
+AI_PROVIDER=gemini
+OPENAI_API_KEY=
+OPENAI_MODEL=gpt-4o-mini
+OLLAMA_MODEL=llama3.2
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+AUTO_ANSWER_ENABLED=true
 
 # Optional speech provider. Pick one.
 SPEECH_PROVIDER=whisper
@@ -177,7 +185,7 @@ OpenCluely is under active development. The core is stable and improvements ship
 
 ### Planned
 
-- Multiple model backends alongside Gemini (OpenAI, Anthropic, local)
+- Anthropic backend
 - Auto typing of code snippets into editors and IDEs
 - Export of conversation history to markdown or PDF
 - Deeper stealth, including process name randomization

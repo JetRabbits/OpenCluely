@@ -423,6 +423,7 @@ class SpeechService extends EventEmitter {
     this.transcriptionInFlight = false;
     this.pendingFlush = false;
     this.pendingFinal = false;
+    this.pendingPartial = false;
     this.audioProgram = null;
     this.whisperCommand = null;
     this.whisperWorker = new WhisperWorkerService();
@@ -683,6 +684,7 @@ class SpeechService extends EventEmitter {
     this.transcriptionInFlight = false;
     this.pendingFlush = false;
     this.pendingFinal = false;
+    this.pendingPartial = false;
     this.manualStopRequested = false;
     this._resetVadState();
     this.emit('recording-started');
@@ -740,6 +742,7 @@ class SpeechService extends EventEmitter {
   _resetVadState() {
     this.vadSpeaking = false;        // currently inside an utterance
     this.vadSpeechMs = 0;            // accumulated voiced audio in this segment
+    this.vadTotalSpeechMs = 0;       // voiced audio across all partial segments
     this.vadSilenceMs = 0;           // trailing silence since last voiced chunk
     this.vadNoiseFloor = 0;          // adaptive EMA of background energy
     this.vadNoiseInit = false;       // has the noise floor been seeded
@@ -776,9 +779,11 @@ class SpeechService extends EventEmitter {
       // have stalled — flush what we captured rather than holding it forever.
       const sinceLastChunk = this.vadLastChunkAt ? Date.now() - this.vadLastChunkAt : 0;
       const stalled = this.vadSpeaking && sinceLastChunk > 1500;
-      const tooLong = this.vadSpeaking && this.vadSpeechMs >= this._getMaxUtteranceMs();
-      if (stalled || tooLong) {
-        this._endUtteranceFlush();
+      const tooLong = this.vadSpeaking && this.vadTotalSpeechMs >= this._getMaxUtteranceMs();
+      if (stalled) {
+        this._endUtteranceFlush({ partial: false });
+      } else if (tooLong) {
+        this._endUtteranceFlush({ partial: true });
       }
     }, 500);
   }
@@ -872,19 +877,20 @@ class SpeechService extends EventEmitter {
 
     if (!this.vadSpeaking) {
       if (isVoiced) {
-        // Speech onset: prepend the pre-roll so the first syllable survives.
+        // Speech onset: start Whisper input on the first chunk that crosses
+        // the VAD threshold. The pre-roll ring is intentionally not included:
+        // it consists mostly of silence/noise and causes Whisper to invent
+        // stock phrases when the recording begins quietly.
         this.vadSpeaking = true;
         this.vadSpeechMs = 0;
+        this.vadTotalSpeechMs = 0;
         this.vadSilenceMs = 0;
-        for (const pre of this.vadPreRoll) {
-          this.segmentBuffers.push(pre);
-          this.segmentBytes += pre.length;
-        }
         this.vadPreRoll = [];
         this.vadPreRollMs = 0;
         this.segmentBuffers.push(buffer);
         this.segmentBytes += buffer.length;
         this.vadSpeechMs += chunkMs;
+        this.vadTotalSpeechMs += chunkMs;
       } else {
         // Background: adapt the noise floor and keep a short pre-roll ring.
         this.vadNoiseFloor = this.vadNoiseFloor * 0.95 + energy * 0.05;
@@ -899,23 +905,26 @@ class SpeechService extends EventEmitter {
       return;
     }
 
-    // Already speaking: keep capturing (including trailing silence so word
-    // endings aren't clipped) and watch for a pause that ends the utterance.
-    this.segmentBuffers.push(buffer);
-    this.segmentBytes += buffer.length;
+    // Silence still advances the VAD pause timer, but is not sent to Whisper.
+    // Only voiced PCM chunks are accumulated into the transcription buffer.
     if (isVoiced) {
+      this.segmentBuffers.push(buffer);
+      this.segmentBytes += buffer.length;
       this.vadSpeechMs += chunkMs;
+      this.vadTotalSpeechMs += chunkMs;
       this.vadSilenceMs = 0;
     } else {
       this.vadSilenceMs += chunkMs;
     }
 
     const pausedLongEnough = this.vadSilenceMs >= this._getSilenceHangoverMs();
-    const haveRealSpeech = this.vadSpeechMs >= this._getMinUtteranceMs();
-    const tooLong = this.vadSpeechMs >= this._getMaxUtteranceMs();
+    const haveRealSpeech = this.vadTotalSpeechMs >= this._getMinUtteranceMs();
+    const tooLong = this.vadTotalSpeechMs >= this._getMaxUtteranceMs();
 
-    if ((pausedLongEnough && haveRealSpeech) || tooLong) {
-      this._endUtteranceFlush();
+    if (pausedLongEnough && haveRealSpeech) {
+      this._endUtteranceFlush({ partial: false });
+    } else if (tooLong) {
+      this._endUtteranceFlush({ partial: true });
     } else if (pausedLongEnough && !haveRealSpeech) {
       // Just noise (cough/click) with no real speech — discard, don't waste a
       // Whisper spawn or risk a hallucinated transcript.
@@ -927,14 +936,17 @@ class SpeechService extends EventEmitter {
     }
   }
 
-  /** Flush the accumulated utterance and reset VAD for the next one. */
-  _endUtteranceFlush() {
-    this.vadSpeaking = false;
+  /** Flush a text chunk; partial flushes keep the current utterance open. */
+  _endUtteranceFlush({ partial = false } = {}) {
+    if (!partial) {
+      this.vadSpeaking = false;
+      this.vadPreRoll = [];
+      this.vadPreRollMs = 0;
+      this.vadTotalSpeechMs = 0;
+    }
     this.vadSpeechMs = 0;
     this.vadSilenceMs = 0;
-    this.vadPreRoll = [];
-    this.vadPreRollMs = 0;
-    this._flushWhisperSegment({ final: false }).catch((error) => {
+    this._flushWhisperSegment({ final: false, partial }).catch((error) => {
       logger.error('Whisper segment transcription failed', { error: error.message });
     });
   }
@@ -1209,17 +1221,23 @@ class SpeechService extends EventEmitter {
   }
 
   updateSettings(settings = {}) {
-    const speechKeys = ['speechProvider', 'azureKey', 'azureRegion', 'whisperCommand', 'whisperModelDir', 'whisperModel', 'whisperLanguage', 'whisperCaptureMode', 'whisperDevice', 'whisperSegmentMs'];
-    let changed = false;
+    const speechKeys = ['speechProvider', 'azureKey', 'azureRegion', 'whisperCommand', 'whisperModelDir', 'whisperModel', 'whisperLanguage', 'whisperCaptureMode', 'whisperDevice', 'whisperSegmentMs', 'whisperSilenceHangoverMs', 'whisperMaxUtteranceMs'];
+    let requiresReinitialize = false;
 
     for (const key of speechKeys) {
       if (Object.prototype.hasOwnProperty.call(settings, key)) {
+        const changed = this.runtimeSettings[key] !== settings[key];
         this.runtimeSettings[key] = settings[key];
-        changed = true;
+        // VAD timings are read directly from runtimeSettings for every audio
+        // chunk; reinitializing the speech service would unnecessarily stop a
+        // live recording just to apply a timing tweak.
+        if (changed && !['whisperSegmentMs', 'whisperSilenceHangoverMs', 'whisperMaxUtteranceMs'].includes(key)) {
+          requiresReinitialize = true;
+        }
       }
     }
 
-    if (changed) {
+    if (requiresReinitialize) {
       this.initializeClient();
     }
 
@@ -1260,13 +1278,13 @@ class SpeechService extends EventEmitter {
   }
 
   /**
-   * Absolute model-weights dir under Electron userData — matches
+    * Absolute model-weights dir under ~/.config/opencluely — matches
    * WhisperInstaller.modelDir so transcription finds downloaded models.
    */
   _getUserDataModelDir() {
     try {
-      const { app } = require('electron');
-      return path.join(app.getPath('userData'), '.whisper-models');
+      const os = require('os');
+      return path.join(os.homedir(), '.config', 'opencluely', '.whisper-models');
     } catch (_) {
       return '';
     }
@@ -1277,9 +1295,9 @@ class SpeechService extends EventEmitter {
   }
 
   _getWhisperSegmentMs() {
-    const rawValue = this._getSetting('whisperSegmentMs') || process.env.WHISPER_SEGMENT_MS || config.get('speech.whisper.segmentMs') || 4000;
+    const rawValue = this._getSetting('whisperSegmentMs') || process.env.WHISPER_SEGMENT_MS || config.get('speech.whisper.segmentMs') || 8000;
     const parsed = Number(rawValue);
-    return Number.isFinite(parsed) ? Math.max(2000, parsed) : 4000;
+    return Number.isFinite(parsed) ? Math.max(4000, parsed) : 8000;
   }
 
   _vadNumber(settingKey, envKey, configPath, fallback, min) {
@@ -1299,7 +1317,7 @@ class SpeechService extends EventEmitter {
   }
 
   _getSilenceHangoverMs() {
-    return this._vadNumber('whisperSilenceHangoverMs', 'WHISPER_SILENCE_HANGOVER_MS', 'speech.whisper.silenceHangoverMs', 700, 200);
+    return Math.min(3000, this._vadNumber('whisperSilenceHangoverMs', 'WHISPER_SILENCE_HANGOVER_MS', 'speech.whisper.silenceHangoverMs', 700, 200));
   }
 
   _getMinUtteranceMs() {
@@ -1307,7 +1325,7 @@ class SpeechService extends EventEmitter {
   }
 
   _getMaxUtteranceMs() {
-    return this._vadNumber('whisperMaxUtteranceMs', 'WHISPER_MAX_UTTERANCE_MS', 'speech.whisper.maxUtteranceMs', 15000, 2000);
+    return this._vadNumber('whisperMaxUtteranceMs', 'WHISPER_MAX_UTTERANCE_MS', 'speech.whisper.maxUtteranceMs', 30000, 10000);
   }
 
   _getPreRollMs() {
@@ -1396,7 +1414,9 @@ class SpeechService extends EventEmitter {
   _configureWhisperWorker() {
     const pythonPath = this._getWhisperPythonPath();
     const scriptPath = this._getWhisperWorkerScriptPath();
-    const idleUnloadMs = Math.max(10000, Number(process.env.WHISPER_GPU_IDLE_MS || 60000));
+    // Keep the large model resident during interview practice. Unloading after
+    // one minute made the next answer pay the full model-load delay again.
+    const idleUnloadMs = Math.max(10000, Number(process.env.WHISPER_GPU_IDLE_MS || 1800000));
     this.whisperWorker.configure({ pythonPath, scriptPath, idleUnloadMs });
 
     logger.info('Whisper worker configuration', {
@@ -1409,14 +1429,14 @@ class SpeechService extends EventEmitter {
   }
 
   /**
-   * Build a whisper candidate pointing at the app-local venv inside
-   * Electron's userData directory. This is where the onboarding installer
+    * Build a whisper candidate pointing at the app-local venv inside
+    * ~/.config/opencluely. This is where the onboarding installer
    * creates the venv in packaged builds.
    */
   _getUserDataWhisperCandidate() {
     try {
-      const { app } = require('electron');
-      const userData = app.getPath('userData');
+      const os = require('os');
+      const userData = path.join(os.homedir(), '.config', 'opencluely');
       const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
       const ext = process.platform === 'win32' ? '.exe' : '';
       const python = path.join(userData, '.venv-whisper', binDir, `python${ext}`);
@@ -1806,7 +1826,7 @@ class SpeechService extends EventEmitter {
     }
   }
 
-  async _flushWhisperSegment({ final }) {
+  async _flushWhisperSegment({ final, partial = false }) {
     if (this.transcriptionInFlight) {
       // A flush was requested while a transcription is still running. Record
       // that we owe a follow-up flush for ANY request (not just a final one),
@@ -1817,6 +1837,7 @@ class SpeechService extends EventEmitter {
       if (final) {
         this.pendingFinal = true;
       }
+      this.pendingPartial = partial;
       return;
     }
 
@@ -1834,7 +1855,7 @@ class SpeechService extends EventEmitter {
       const transcript = await this._transcribeWhisperBuffer(audioBuffer);
       const clean = transcript ? transcript.trim() : '';
       if (clean && !this._isHallucinatedTranscript(clean)) {
-        this.emit('transcription', clean);
+         this.emit('transcription', clean, { isPartial: partial });
       } else if (clean) {
         logger.debug('Dropped likely Whisper silence hallucination', { transcript: clean });
       }
@@ -1844,8 +1865,10 @@ class SpeechService extends EventEmitter {
       if (this.pendingFlush) {
         this.pendingFlush = false;
         const runFinal = this.pendingFinal;
+        const runPartial = this.pendingPartial;
         this.pendingFinal = false;
-        await this._flushWhisperSegment({ final: runFinal });
+        this.pendingPartial = false;
+        await this._flushWhisperSegment({ final: runFinal, partial: runPartial });
       }
     }
   }
@@ -1857,7 +1880,10 @@ class SpeechService extends EventEmitter {
    * phantom phrases never reach the chat or the LLM.
    */
   _isHallucinatedTranscript(text) {
-    const normalized = text.toLowerCase().replace(/[\s.,!?¡¿"'`]+/g, ' ').trim();
+    const normalized = text.toLocaleLowerCase()
+      .replace(/ё/g, 'е')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
     if (!normalized) {
       return true;
     }
@@ -1875,6 +1901,8 @@ class SpeechService extends EventEmitter {
       'ok',
       'so',
       'the end',
+      'продолжение следует',
+      'to be continued',
       'subtitles by the amara org community'
     ]);
     return HALLUCINATIONS.has(normalized);

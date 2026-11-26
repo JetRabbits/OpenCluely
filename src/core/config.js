@@ -69,7 +69,7 @@ class ConfigManager {
           language: 'auto',
           // segmentMs is the legacy fixed-window size and now acts as the
           // hard upper bound for a single utterance when VAD is enabled.
-          segmentMs: 4000,
+          segmentMs: 8000,
           // Voice-activity-detection driven segmentation. Instead of cutting
           // audio on a blind timer (which splits sentences mid-word), we flush
           // a segment when the speaker pauses. This makes transcription align
@@ -80,8 +80,9 @@ class ConfigManager {
           // Minimum accumulated speech (ms) before a pause counts as an
           // utterance — guards against coughs/clicks producing empty flushes.
           minUtteranceMs: 350,
-          // Hard cap (ms): force-flush a long monologue even without a pause.
-          maxUtteranceMs: 15000,
+          // Safety limit for uninterrupted speech: force a Whisper flush only
+          // after this many milliseconds if VAD has not seen a natural pause.
+          maxUtteranceMs: 30000,
           // Pre-roll (ms) of audio kept before speech onset so the first
           // syllable isn't clipped when we start capturing.
           preRollMs: 300,
@@ -98,9 +99,9 @@ class ConfigManager {
       },
 
       stealth: {
-        hideFromDock: true,
-        noAttachConsole: true,
-        disguiseProcess: true
+        hideFromDock: false,
+        noAttachConsole: false,
+        disguiseProcess: false
       }
     };
   }

@@ -318,6 +318,7 @@
                         </div>
                         <select class="input-field" id="activeSkill">
                             <option value="dsa">Data Structures & Algorithms</option>
+                            <option value="react">React / JavaScript Interview</option>
                         </select>
                     </div>
                 </div>
@@ -440,10 +441,17 @@
                         </div>
                         <div class="settings-item">
                             <div>
-                                <div class="settings-item-label">Whisper Segment Length</div>
-                                <div class="settings-item-description">Chunk size in milliseconds for local transcription</div>
+                                <div class="settings-item-label">Silence before finalizing</div>
+                                <div class="settings-item-description">How long a pause ends the current phrase (200–3000 ms)</div>
                             </div>
-                            <input type="number" class="input-field" id="whisperSegmentMs" placeholder="4000" min="2000" step="500">
+                            <input type="number" class="input-field" id="whisperSilenceHangoverMs" placeholder="700" min="200" max="3000" step="100">
+                        </div>
+                        <div class="settings-item">
+                            <div>
+                                <div class="settings-item-label">Maximum continuous speech before forced transcription</div>
+                                <div class="settings-item-description">Normally Whisper runs after a pause; this is only a safety flush for very long uninterrupted speech (10–60 seconds)</div>
+                            </div>
+                            <input type="number" class="input-field" id="whisperMaxUtteranceMs" placeholder="30000" min="10000" max="60000" step="5000">
                         </div>
                         <div class="settings-note">
                             Local Whisper runs on this machine and needs a Whisper CLI installed. These settings apply immediately for the current app session and are also written back to <code>.env</code> so they persist across restarts.
@@ -459,15 +467,61 @@
             <div class="settings-section">
                 <div class="settings-section-title">
                     <i class="fas fa-robot"></i>
-                    Gemini Settings
+                    AI Assistant
                 </div>
                 <div class="settings-section-content">
+                    <div class="settings-item">
+                        <div>
+                            <div class="settings-item-label">AI Provider</div>
+                            <div class="settings-item-description">Choose Gemini, OpenAI, or a local Ollama model</div>
+                        </div>
+                        <select class="input-field" id="aiProvider">
+                            <option value="gemini">Google Gemini</option>
+                            <option value="openai">OpenAI</option>
+                            <option value="ollama">Ollama (local)</option>
+                        </select>
+                    </div>
                     <div class="settings-item">
                         <div>
                             <div class="settings-item-label">Google API Key</div>
                             <div class="settings-item-description">Your Google API key for Gemini models</div>
                         </div>
                         <input type="password" class="input-field" id="geminiKey" placeholder="Enter your Google API key">
+                    </div>
+                    <div class="settings-item">
+                        <div>
+                            <div class="settings-item-label">OpenAI API Key</div>
+                            <div class="settings-item-description">Used only when OpenAI is selected; usage is billed by OpenAI</div>
+                        </div>
+                        <input type="password" class="input-field" id="openaiKey" placeholder="sk-...">
+                    </div>
+                    <div class="settings-item">
+                        <div>
+                            <div class="settings-item-label">OpenAI Model</div>
+                            <div class="settings-item-description">Model identifier available to your OpenAI account</div>
+                        </div>
+                        <input type="text" class="input-field" id="openaiModel" placeholder="gpt-4o-mini">
+                    </div>
+                    <div class="settings-item">
+                        <div>
+                            <div class="settings-item-label">Ollama Model</div>
+                            <div class="settings-item-description">Model already installed in Ollama, for example llama3.2</div>
+                        </div>
+                        <input type="text" class="input-field" id="ollamaModel" placeholder="llama3.2">
+                    </div>
+                    <div class="settings-item">
+                        <div>
+                            <div class="settings-item-label">Ollama URL</div>
+                            <div class="settings-item-description">Local Ollama server address</div>
+                        </div>
+                        <input type="text" class="input-field" id="ollamaBaseUrl" placeholder="http://127.0.0.1:11434">
+                    </div>
+                    <div class="settings-item">
+                        <div>
+                            <div class="settings-item-label">Automatic interview answers</div>
+                            <div class="settings-item-description">Answer relevant interview questions after a pause; ignore small talk</div>
+                        </div>
+                        <input type="checkbox" id="autoAnswerEnabled" checked>
                     </div>
                 </div>
             </div>
@@ -484,6 +538,16 @@
                             <div class="settings-item-description">Gap between bound windows (in pixels)</div>
                         </div>
                         <input type="number" class="input-field" id="windowGap" placeholder="20" min="0" max="100">
+                    </div>
+                    <div class="settings-item">
+                        <div>
+                            <div class="settings-item-label">AI Response Window Opacity</div>
+                            <div class="settings-item-description">Adjust how transparent the response overlay appears</div>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:10px; min-width:150px;">
+                            <input type="range" id="llmResponseOpacity" min="20" max="100" step="5" value="100" style="width:110px;">
+                            <span id="llmResponseOpacityValue">100%</span>
+                        </div>
                     </div>
                 </div>
             </div>

@@ -7,3 +7,6 @@ dist/
 bin/
 .DS_Store
 *.log
+.opencluely-firstrun-completed
+__pycache__/
+*.pyc

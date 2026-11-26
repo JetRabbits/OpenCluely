@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenCluely</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; background: #15171d; color: #f4f4f5; font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
+    .app { width: 100%; height: 100%; display: grid; grid-template-rows: 48px 42px minmax(0, 1fr); }
+    .toolbar { overflow: hidden; border-bottom: 1px solid #30323a; }
+    .toolbar iframe { display: block; width: 100%; height: 100%; border: 0; }
+    .tabs { display: flex; align-items: stretch; gap: 4px; padding: 0 16px; border-bottom: 1px solid #30323a; background: #1b1d24; }
+    .tab { position: relative; border: 0; padding: 0 16px; background: transparent; color: #a1a1aa; font: inherit; cursor: pointer; }
+    .tab:hover { color: #fff; }
+    .tab.active { color: #fff; }
+    .tab.active::after { position: absolute; right: 12px; bottom: 0; left: 12px; height: 2px; content: ""; background: #7c8cff; border-radius: 2px 2px 0 0; }
+    .panes { min-height: 0; position: relative; background: #15171d; }
+    .pane { position: absolute; inset: 0; display: none; min-height: 0; }
+    .pane.active { display: flex; }
+    .chat-answer { display: grid !important; grid-template-columns: minmax(340px, 0.8fr) minmax(420px, 1.2fr); }
+    .pane iframe { width: 100%; height: 100%; min-width: 0; border: 0; background: transparent; }
+    #settings-frame { background: #15171d; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="toolbar"><iframe id="toolbar-frame" name="toolbarFrame" src="index.html" title="OpenCluely controls"></iframe></div>
+    <nav class="tabs" aria-label="Main sections">
+      <button class="tab active" type="button" data-tab="chat-answer">Чат + ответ</button>
+      <button class="tab" type="button" data-tab="settings">Настройки</button>
+    </nav>
+    <main class="panes">
+      <section class="pane chat-answer active" id="chat-answer-pane">
+        <iframe id="chat-frame" name="chatFrame" src="chat.html" title="Чат"></iframe>
+        <iframe id="response-frame" name="responseFrame" src="llm-response.html" title="Ответ ИИ"></iframe>
+      </section>
+      <section class="pane" id="settings-pane">
+        <iframe id="settings-frame" name="settingsFrame" src="settings.html" title="Настройки"></iframe>
+      </section>
+    </main>
+  </div>
+  <script>
+    (() => {
+      const frames = [
+        document.getElementById('toolbar-frame'),
+        document.getElementById('chat-frame'),
+        document.getElementById('response-frame'),
+        document.getElementById('settings-frame')
+      ];
+      const tabs = [...document.querySelectorAll('.tab')];
+      const panes = {
+        'chat-answer': document.getElementById('chat-answer-pane'),
+        settings: document.getElementById('settings-pane')
+      };
+      const relayMarker = '__opencluelyWorkspaceRelay';
+
+      function relay(channel, args) {
+        if (channel === 'workspace-select-tab') {
+          selectTab(args[0]);
+          return;
+        }
+        if (channel === 'settings-window-shown') {
+          selectTab('settings');
+          return;
+        }
+        if (channel === 'display-llm-response' || channel === 'show-loading') selectTab('chat-answer');
+        if (channel === 'workspace-response-visibility') {
+          const responseFrame = document.getElementById('response-frame');
+          responseFrame.style.display = args[0] ? '' : 'none';
+          return;
+        }
+        const message = { [relayMarker]: true, channel, args };
+        frames.forEach(frame => {
+          try { frame.contentWindow.postMessage(message, '*'); } catch (_) {}
+        });
+      }
+
+      function selectTab(name) {
+        const selected = name === 'settings' ? 'settings' : 'chat-answer';
+        tabs.forEach(tab => tab.classList.toggle('active', tab.dataset.tab === selected));
+        Object.entries(panes).forEach(([key, pane]) => pane.classList.toggle('active', key === selected));
+        if (selected === 'settings') {
+          const frame = document.getElementById('settings-frame');
+          try {
+            frame.contentWindow.postMessage({
+              [relayMarker]: true,
+              channel: 'settings-window-shown',
+              args: []
+            }, '*');
+          } catch (_) {}
+        }
+      }
+
+      tabs.forEach(tab => tab.addEventListener('click', () => selectTab(tab.dataset.tab)));
+      document.getElementById('response-frame').addEventListener('load', () => {
+        window.electronAPI.getSettings().then(settings => {
+          const opacity = Math.max(20, Math.min(100, Number(settings.llmResponseOpacity) || 100));
+          document.getElementById('response-frame').contentDocument.documentElement
+            .style.setProperty('--response-opacity', String(opacity / 100));
+        }).catch(() => {});
+      });
+      window.electronAPI.receive('workspace-select-tab', (_event, name) => selectTab(name));
+
+      [
+        'main-window-shown', 'speech-availability', 'speech-status', 'speech-error',
+        'recording-started', 'recording-stopped', 'transcription-received',
+        'interim-transcription', 'session-event', 'session-cleared', 'ocr-completed',
+        'ocr-error', 'llm-response', 'llm-error', 'transcription-llm-response',
+        'transcription-llm-response-start', 'transcription-llm-response-chunk',
+        'open-gemini-config', 'display-llm-response', 'show-loading', 'skill-changed',
+        'skill-updated', 'coding-language-changed', 'interaction-mode-changed',
+        'settings-window-shown', 'load-settings', 'first-run', 'install-progress',
+        'workspace-response-visibility'
+      ].forEach(channel => {
+        window.electronAPI.receive(channel, (_event, ...args) => relay(channel, args));
+      });
+
+      window.addEventListener('message', event => {
+        if (event.source !== document.getElementById('toolbar-frame').contentWindow) return;
+        const message = event.data;
+        if (message && message[relayMarker] === true && message.action === 'select-tab') {
+          selectTab(message.tab);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

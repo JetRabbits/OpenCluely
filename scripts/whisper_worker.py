@@ -38,11 +38,22 @@ def ensure_model(request):
     requested_dir = request.get('model_dir') or None
     requested_device = request.get('device') or 'auto'
     if requested_device == 'auto':
-        requested_device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        if torch.cuda.is_available():
+            requested_device = 'cuda'
+        elif hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
+            requested_device = 'mps'
+        else:
+            requested_device = 'cpu'
 
     if requested_device == 'cuda' and not torch.cuda.is_available():
         raise RuntimeError(
             'CUDA was requested but this Python environment has no CUDA-enabled PyTorch build'
+        )
+    if requested_device == 'mps' and not (
+        hasattr(torch.backends, 'mps') and torch.backends.mps.is_available()
+    ):
+        raise RuntimeError(
+            'MPS was requested but this Python environment has no available Apple GPU backend'
         )
 
     if (
@@ -107,7 +118,9 @@ def transcribe(request):
         load_audio_input(request['audio_path']),
         language=language,
         task='transcribe',
-        fp16=device == 'cuda',
+        # Apple Silicon's MPS backend supports half precision and benefits
+        # substantially from it on larger Whisper models.
+        fp16=device in ('cuda', 'mps'),
         verbose=None,
         temperature=0,
         condition_on_previous_text=False,

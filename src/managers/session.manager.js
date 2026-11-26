@@ -108,12 +108,13 @@ class SessionManager {
   /**
    * Add user transcription or chat input
    */
-  addUserInput(text, source = 'chat') {
+  addUserInput(text, source = 'chat', extraMetadata = {}) {
     return this.addConversationEvent({
       role: 'user',
       content: text,
       action: source === 'speech' ? 'speech_transcription' : 'chat_input',
       metadata: {
+        ...extraMetadata,
         source,
         textLength: text.length
       }

@@ -94,15 +94,17 @@ class ChatWindowUI {
             window.electronAPI.onSpeechStatus((event, data) => {
                 if (data && data.status) {
                     this.addMessage(data.status, 'system');
-                    
-                    // Update recording state based on status
-                    if (data.status.includes('started') || data.status.includes('Recording')) {
-                        this.handleRecordingStarted();
-                    } else if (data.status.includes('stopped') || data.status.includes('ended')) {
-                        this.handleRecordingStopped();
-                    }
                 }
             });
+
+            // Recording state comes from explicit lifecycle events, not status
+            // text (e.g. "Recording stopped" contains the word "Recording").
+            if (window.electronAPI.onRecordingStarted) {
+                window.electronAPI.onRecordingStarted(() => this.handleRecordingStarted());
+            }
+            if (window.electronAPI.onRecordingStopped) {
+                window.electronAPI.onRecordingStopped(() => this.handleRecordingStopped());
+            }
             
             window.electronAPI.onSpeechError((event, data) => {
                 if (data && data.error) {
@@ -241,6 +243,13 @@ class ChatWindowUI {
         }
         if (this.elements.micButton) {
             this.elements.micButton.classList.add('recording');
+            const icon = this.elements.micButton.querySelector('i');
+            if (icon) {
+                icon.classList.remove('fa-microphone');
+                icon.classList.add('fa-stop');
+            }
+            this.elements.micButton.setAttribute('aria-pressed', 'true');
+            this.elements.micButton.title = 'Stop recording';
         }
         
         // Show listening animation
@@ -256,6 +265,13 @@ class ChatWindowUI {
         }
         if (this.elements.micButton) {
             this.elements.micButton.classList.remove('recording');
+            const icon = this.elements.micButton.querySelector('i');
+            if (icon) {
+                icon.classList.remove('fa-stop');
+                icon.classList.add('fa-microphone');
+            }
+            this.elements.micButton.setAttribute('aria-pressed', 'false');
+            this.elements.micButton.title = 'Start recording';
         }
         
         // Hide listening animation

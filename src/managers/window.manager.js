@@ -2,6 +2,7 @@ const { BrowserWindow, screen, desktopCapturer, shell } = require('electron');
 const path = require('path');
 const logger = require('../core/logger').createServiceLogger('WINDOW');
 const config = require('../core/config');
+const userSettings = require('../core/user-settings');
 
 class WindowManager {
   constructor() {
@@ -25,6 +26,7 @@ class WindowManager {
     this.isInitialized = false;
     this.isInitializing = false;
     this.isRecording = false;
+    this.isTabbedWorkspace = true;
     
     // Add debouncing to prevent excessive operations
     this.lastEnforceTime = 0;
@@ -35,13 +37,16 @@ class WindowManager {
     this.bindWindows = true; // Enable window binding by default
     this.windowGap = 10; // Small gap between windows
     this.boundWindowsPosition = { x: 0, y: 0 }; // Track position of bound windows
+    const configuredResponseOpacity = Number(userSettings.get('llmResponseOpacity', 100));
+    this.llmResponseOpacity = Number.isFinite(configuredResponseOpacity)
+      ? Math.max(20, Math.min(100, configuredResponseOpacity))
+      : 100;
     
     this.windowConfigs = {
       main: {
-        width: 520,
-        height: 35,
-        useContentSize: true,
-        file: 'index.html',
+        width: 1180,
+        height: 780,
+        file: 'workspace.html',
         title: 'OpenCluely'
       },
       chat: {
@@ -143,36 +148,11 @@ class WindowManager {
   async showMainWindow() {
     const mainWindow = this.windows.get('main');
     if (!mainWindow) return;
-    
-    // Immediate always-on-top enforcement for main window
-    if (process.platform === 'darwin') {
-      try {
-        mainWindow.setAlwaysOnTop(true, 'screen-saver', 2);
-      } catch (error) {
-        mainWindow.setAlwaysOnTop(true, 'floating', 2);
-      }
-    } else {
-      mainWindow.setAlwaysOnTop(true);
-    }
-    
+
     // Wait for app to fully initialize and detect current desktop
     await new Promise((resolve) => setTimeout(resolve, 100));
     this.showOnCurrentDesktop(mainWindow);
-    
-    // Additional enforcement after showing
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    if (!mainWindow.isDestroyed()) {
-      if (process.platform === 'darwin') {
-        try {
-          mainWindow.setAlwaysOnTop(true, 'screen-saver', 2);
-        } catch (error) {
-          mainWindow.setAlwaysOnTop(true, 'floating', 2);
-        }
-      } else {
-        mainWindow.setAlwaysOnTop(true);
-      }
-    }
-    
+
     this.isVisible = true;
     logger.info('Main window displayed');
     // Notify renderer to refresh speech availability
@@ -187,39 +167,11 @@ class WindowManager {
     const window = await this.createWindow('main', false); // Don't show during creation
     this.windows.set('main', window);
 
-    // Always-on-top must be set even when we're deferring the visual
-    // show — it persists into the future showOnCurrentDesktop call.
-    if (process.platform === 'darwin') {
-      try {
-        window.setAlwaysOnTop(true, 'screen-saver', 2);
-      } catch (error) {
-        window.setAlwaysOnTop(true, 'floating', 2);
-      }
-    } else {
-      window.setAlwaysOnTop(true);
-    }
-
     // Only auto-show when explicitly allowed (e.g. not during first-run
-    // onboarding). The single entry point for showing the overlay is
-    // `showMainWindow()` — callers control timing via the flag below.
+    // onboarding).
     if (autoShow) {
-      // Wait for app to fully initialize and detect current desktop
       setTimeout(() => {
         this.showOnCurrentDesktop(window);
-        // Additional enforcement after showing
-        setTimeout(() => {
-          if (!window.isDestroyed()) {
-            if (process.platform === 'darwin') {
-              try {
-                window.setAlwaysOnTop(true, 'screen-saver', 2);
-              } catch (error) {
-                window.setAlwaysOnTop(true, 'floating', 2);
-              }
-            } else {
-              window.setAlwaysOnTop(true);
-            }
-          }
-        }, 200);
       }, 100);
     }
 
@@ -230,9 +182,9 @@ class WindowManager {
     if (this.windows.has('chat')) {
       return this.windows.get('chat');
     }
-    const window = await this.createWindow('chat');
+    const window = this.windows.get('main');
+    if (!window) throw new Error('Workspace window must be created before chat alias');
     this.windows.set('chat', window);
-    window.hide();
     return window;
   }
 
@@ -240,17 +192,10 @@ class WindowManager {
     if (this.windows.has('llmResponse')) {
       return this.windows.get('llmResponse');
     }
-    const window = await this.createWindow('llmResponse');
+    const window = this.windows.get('main');
+    if (!window) throw new Error('Workspace window must be created before response alias');
     this.windows.set('llmResponse', window);
-    
-    // Add console message listener to see renderer logs in main process
-    window.webContents.on('console-message', (event, level, message, line, sourceId) => {
-      if (message.includes('LLM-RESPONSE')) {
-        logger.info(`[RENDERER] ${message}`);
-      }
-    });
-    
-    window.hide();
+    this.setLLMResponseOpacity(this.llmResponseOpacity);
     return window;
   }
 
@@ -258,9 +203,9 @@ class WindowManager {
     if (this.windows.has('settings')) {
       return this.windows.get('settings');
     }
-    const window = await this.createWindow('settings');
+    const window = this.windows.get('main');
+    if (!window) throw new Error('Workspace window must be created before settings alias');
     this.windows.set('settings', window);
-    window.hide();
     return window;
   }
 
@@ -279,16 +224,17 @@ class WindowManager {
         nodeIntegration: false,
         contextIsolation: true,
         backgroundThrottling: false,
+        ...(type === 'main' ? { nodeIntegrationInSubFrames: true, sandbox: false } : {}),
         devTools: true, // Enable DevTools for debugging
       },
       show: false, // Never show during creation, use showOnCurrentDesktop instead
       title: windowConfig.title,
-      skipTaskbar: true,
-      alwaysOnTop: true,
+      skipTaskbar: type !== 'main',
+      alwaysOnTop: type !== 'main',
       visibleOnAllWorkspaces: true,
       fullscreenable: false,
       // Platform-specific always-on-top settings
-      ...(process.platform === 'darwin' && {
+      ...(process.platform === 'darwin' && type !== 'main' && {
         level: 'floating' // Start with floating level for macOS
       })
     };
@@ -338,34 +284,24 @@ class WindowManager {
           disableAutoHideCursor: true
         })
       };
-  } else if (type === 'main') {
-      // Main window configuration - fit to content, completely frameless
+    } else if (type === 'main') {
+      // The main window now hosts the toolbar, chat/answer and settings tabs.
       browserWindowOptions = {
         ...baseOptions,
-        frame: false,
-        titleBarStyle: 'hidden',
-        titleBarOverlay: false,
-        transparent: true,
-        backgroundColor: '#00000000',
-  // Allow resizing so users can adjust width; we will lock height in handlers
-  resizable: true,
-    // Keep the original max width as cap; allow small min width so it can collapse to one icon
-    minWidth: 60,
-    maxWidth: this.windowConfigs.main.width,
-        minimizable: false,
-        maximizable: false,
-        closable: false,
-        hasShadow: false,
-        useContentSize: windowConfig.useContentSize || false,
-        thickFrame: false,
+        frame: true,
+        transparent: false,
+        backgroundColor: '#15171d',
+        resizable: true,
+        minimizable: true,
+        maximizable: true,
+        closable: true,
+        hasShadow: true,
+        thickFrame: true,
+        skipTaskbar: false,
+        alwaysOnTop: false,
+        visibleOnAllWorkspaces: false,
+        level: undefined,
         focusable: true,
-        ...(process.platform === 'darwin' && {
-          titleBarStyle: 'hiddenInset',
-          trafficLightPosition: { x: -100, y: -100 },
-          acceptFirstMouse: true,
-          disableAutoHideCursor: true
-        }),
-        level: process.platform === 'darwin' ? 'floating' : undefined,
       };
     } else if (type === 'llmResponse') {
       // LLM Response window - completely frameless, just content
@@ -480,7 +416,7 @@ class WindowManager {
     }
 
     // Horizontal-only resize behavior for main overlay window
-    if (type === 'main') {
+    if (type === 'main' && !this.isTabbedWorkspace) {
       try {
         // Small practical minimum width so it can collapse to roughly one icon width
         // Height is managed dynamically; don't lock here to allow programmatic changes
@@ -538,6 +474,16 @@ class WindowManager {
   }
 
   applyStealthMeasures(window, type) {
+    if (this.isTabbedWorkspace && type === 'main') {
+      // The unified workspace must behave like a normal desktop app window
+      // and remain capturable by conferencing/screen-sharing software.
+      window.setAlwaysOnTop(false);
+      window.setVisibleOnAllWorkspaces(false);
+      window.setSkipTaskbar(false);
+      try { window.setContentProtection(false); } catch (_) {}
+      return;
+    }
+
     // Enhanced always-on-top enforcement for all platforms
     if (process.platform === 'darwin') {
       // macOS: Use native window level constants for maximum effectiveness
@@ -567,54 +513,15 @@ class WindowManager {
           // Final fallback
           window.setAlwaysOnTop(true);
         }
-        
-        // Additional macOS-specific enforcement
-        setTimeout(() => {
-          if (!window.isDestroyed()) {
-            try {
-              // Force re-application of always-on-top
-              window.setAlwaysOnTop(false);
-              setTimeout(() => {
-                if (!window.isDestroyed()) {
-                  window.setAlwaysOnTop(true, 'floating', 1);
-                }
-              }, 50);
-            } catch (error) {
-              logger.warn('Error in macOS re-enforcement', { error: error.message });
-            }
-          }
-        }, 200);
-        
       } catch (error) {
         logger.warn('Error setting always-on-top for macOS', { error: error.message });
         // Absolute fallback
         window.setAlwaysOnTop(true);
       }
     } else if (process.platform === 'win32') {
-      // Windows: Multiple enforcement attempts
       window.setAlwaysOnTop(true);
-      
-      setTimeout(() => {
-        if (!window.isDestroyed()) {
-          window.setAlwaysOnTop(true);
-        }
-      }, 100);
-      
-      setTimeout(() => {
-        if (!window.isDestroyed()) {
-          window.setAlwaysOnTop(true);
-        }
-      }, 500);
-      
     } else {
-      // Linux and other platforms
       window.setAlwaysOnTop(true);
-      
-      setTimeout(() => {
-        if (!window.isDestroyed()) {
-          window.setAlwaysOnTop(true);
-        }
-      }, 100);
     }
 
     // Ensure window appears on all workspaces/desktops initially
@@ -634,18 +541,12 @@ class WindowManager {
       logger.debug('Content protection not supported on this platform');
     }
     
-    // More aggressive event listeners to maintain always-on-top behavior
+    // Stable always-on-top enforcement without level oscillating or flickering
     const enforceAlwaysOnTop = () => {
       if (!window.isDestroyed()) {
         try {
           if (process.platform === 'darwin') {
-            // Try multiple levels on macOS
-            window.setAlwaysOnTop(true, 'floating', 1);
-            setTimeout(() => {
-              if (!window.isDestroyed()) {
-                window.setAlwaysOnTop(true, 'screen-saver', 1);
-              }
-            }, 50);
+            window.setAlwaysOnTop(true, 'screen-saver', 1);
           } else {
             window.setAlwaysOnTop(true);
           }
@@ -655,36 +556,10 @@ class WindowManager {
       }
     };
     
-    // Event-based enforcement
-    window.on('blur', () => {
-      setTimeout(enforceAlwaysOnTop, 50);
-      setTimeout(enforceAlwaysOnTop, 200);
-      setTimeout(enforceAlwaysOnTop, 500);
-    });
+    window.on('show', () => enforceAlwaysOnTop());
+    window.on('restore', () => enforceAlwaysOnTop());
     
-    window.on('show', () => {
-      setTimeout(enforceAlwaysOnTop, 50);
-      setTimeout(enforceAlwaysOnTop, 200);
-    });
-    
-    window.on('focus', () => {
-      setTimeout(enforceAlwaysOnTop, 50);
-    });
-    
-    window.on('restore', () => {
-      setTimeout(enforceAlwaysOnTop, 50);
-    });
-    
-    // Periodic enforcement every 3 seconds (more frequent)
-    const periodicEnforcement = setInterval(() => {
-      if (window.isDestroyed()) {
-        clearInterval(periodicEnforcement);
-        return;
-      }
-      enforceAlwaysOnTop();
-    }, 3000);
-    
-    logger.debug('Applied enhanced stealth measures with aggressive always-on-top', {
+    logger.debug('Applied enhanced stealth measures with stable always-on-top', {
       type,
       platform: process.platform,
       alwaysOnTop: true,
@@ -727,6 +602,7 @@ class WindowManager {
 
   // New method to position bound windows (vertical column layout) - Always at top
   positionBoundWindows() {
+    if (this.isTabbedWorkspace) return;
     const mainWindow = this.windows.get('main');
     const llmWindow = this.windows.get('llmResponse');
     
@@ -776,6 +652,7 @@ class WindowManager {
 
   // New method to move bound windows (column layout) - Maintains top positioning preference
   moveBoundWindows(deltaX, deltaY) {
+    if (this.isTabbedWorkspace) return;
     if (!this.bindWindows) return;
     
     const mainWindow = this.windows.get('main');
@@ -825,6 +702,13 @@ class WindowManager {
 
   showOnCurrentDesktop(win) {
     if (!win || win.isDestroyed()) return;
+
+    if (this.isTabbedWorkspace && win === this.windows.get('main')) {
+      win.show();
+      win.focus();
+      this.isVisible = true;
+      return;
+    }
 
     const llmWin = this.windows.get('llmResponse');
     const isLLM = llmWin && !llmWin.isDestroyed() && win.id === llmWin.id;
@@ -885,10 +769,12 @@ class WindowManager {
   }
   
   setupWindowEventHandlers() {
-    this.windows.forEach((window, type) => {
+    this.forEachWindow((window, type) => {
       window.on('closed', () => {
         logger.debug('Window closed', { type });
-        this.windows.delete(type);
+        for (const [key, candidate] of this.windows.entries()) {
+          if (candidate === window) this.windows.delete(key);
+        }
       });
 
       window.on('focus', () => {
@@ -912,7 +798,7 @@ class WindowManager {
 
       // Handle window minimize attempts
       window.on('minimize', (event) => {
-        event.preventDefault();
+        if (!this.isTabbedWorkspace) event.preventDefault();
         logger.debug('Prevented window minimize', { type });
       });
 
@@ -1008,7 +894,7 @@ class WindowManager {
   handleScreenSharingStarted() {
     logger.info('Screen sharing mode enabled - hiding windows');
     
-    this.windows.forEach((window, type) => {
+    this.forEachWindow((window, type) => {
       if (!window.isDestroyed()) {
         window.hide();
         window.setPosition(-10000, -10000);
@@ -1026,6 +912,12 @@ class WindowManager {
   }
 
   switchToWindow(windowType) {
+    if (this.isTabbedWorkspace && ['main', 'chat', 'llmResponse', 'settings'].includes(windowType)) {
+      this.selectWorkspaceTab(windowType === 'settings' ? 'settings' : 'chat-answer');
+      const workspace = this.windows.get('main');
+      if (workspace && !workspace.isDestroyed()) this.showOnCurrentDesktop(workspace);
+      return;
+    }
     if (this.windows.has('chat') && this.windows.get('chat').isVisible()) {
       this.hideChatWindow();
       return;
@@ -1058,7 +950,7 @@ class WindowManager {
       return;
     }
 
-    this.windows.forEach((window, type) => {
+    this.forEachWindow((window, type) => {
       if (type !== 'llmResponse') { // Don't show LLM response unless it has content
         this.showOnCurrentDesktop(window);
       }
@@ -1077,7 +969,7 @@ class WindowManager {
   }
 
   hideAllWindows() {
-    this.windows.forEach((window, type) => {
+    this.forEachWindow((window, type) => {
       if (type !== 'llmResponse') {
         window.hide();
       }
@@ -1104,7 +996,7 @@ class WindowManager {
   setInteractive(interactive) {
     this.isInteractive = interactive;
     
-    this.windows.forEach((window, type) => {
+    this.forEachWindow((window, type) => {
       if (!window.isDestroyed()) {
         if (interactive) {
           // Interactive mode: allow mouse events for all windows
@@ -1135,34 +1027,14 @@ class WindowManager {
 
   // New method to enforce always-on-top for all windows
   enforceAlwaysOnTopForAllWindows() {
-    this.windows.forEach((window, type) => {
+    if (this.isTabbedWorkspace) return;
+    this.forEachWindow((window, type) => {
       if (!window.isDestroyed()) {
         try {
           if (process.platform === 'darwin') {
-            // Try multiple levels for macOS
-            window.setAlwaysOnTop(true, 'pop-up-menu', 1);
-            
-            setTimeout(() => {
-              if (!window.isDestroyed()) {
-                window.setAlwaysOnTop(true, 'floating', 1);
-              }
-            }, 100);
-            
-            setTimeout(() => {
-              if (!window.isDestroyed()) {
-                window.setAlwaysOnTop(true, 'screen-saver', 1);
-              }
-            }, 200);
+            window.setAlwaysOnTop(true, 'screen-saver', 1);
           } else {
-            // Windows and Linux
             window.setAlwaysOnTop(true);
-            
-            // Additional enforcement after a short delay
-            setTimeout(() => {
-              if (!window.isDestroyed()) {
-                window.setAlwaysOnTop(true);
-              }
-            }, 100);
           }
         } catch (error) {
           logger.warn('Error enforcing always-on-top', { 
@@ -1198,32 +1070,15 @@ class WindowManager {
   testAlwaysOnTopForAllWindows() {
     const results = {};
     
-    this.windows.forEach((window, type) => {
+    this.forEachWindow((window, type) => {
       if (!window.isDestroyed()) {
         try {
           const isAlwaysOnTop = window.isAlwaysOnTop();
           
-          if (process.platform === 'darwin') {
-            // Test different levels on macOS
-            window.setAlwaysOnTop(true, 'screen-saver', 2);
-            setTimeout(() => {
-              if (!window.isDestroyed()) {
-                window.setAlwaysOnTop(true, 'pop-up-menu', 2);
-                setTimeout(() => {
-                  if (!window.isDestroyed()) {
-                    window.setAlwaysOnTop(true, 'floating', 2);
-                  }
-                }, 50);
-              }
-            }, 50);
-          } else {
-            // For other platforms
+          if (!this.isTabbedWorkspace && process.platform === 'darwin') {
+            window.setAlwaysOnTop(true, 'screen-saver', 1);
+          } else if (!this.isTabbedWorkspace) {
             window.setAlwaysOnTop(true);
-            setTimeout(() => {
-              if (!window.isDestroyed()) {
-                window.setAlwaysOnTop(true);
-              }
-            }, 50);
           }
           
           results[type] = {
@@ -1286,6 +1141,10 @@ class WindowManager {
       metadata,
       timestamp: new Date().toISOString()
     });
+    if (this.isTabbedWorkspace) {
+      this.setWorkspaceResponseVisible(true);
+      this.selectWorkspaceTab('chat-answer');
+    }
     
     logger.debug('Showing and focusing LLM window');
     this.showOnCurrentDesktop(llmWindow);
@@ -1303,6 +1162,44 @@ class WindowManager {
     });
   }
 
+  setLLMResponseOpacity(percent) {
+    const value = Number(percent);
+    if (!Number.isFinite(value)) {
+      return this.llmResponseOpacity;
+    }
+    this.llmResponseOpacity = Math.max(20, Math.min(100, Math.round(value)));
+    const llmWindow = this.windows.get('llmResponse');
+    if (llmWindow && !llmWindow.isDestroyed()) {
+      // Keep text fully opaque and adjust only the overlay surface; native
+      // window opacity also fades text and controls, making answers hard to read.
+      llmWindow.setOpacity(1);
+      if (!llmWindow.webContents.isDestroyed()) {
+        llmWindow.webContents.executeJavaScript(
+          `(() => {
+            const frame = document.getElementById('response-frame');
+            if (frame && frame.contentDocument) {
+              frame.contentDocument.documentElement.style.setProperty('--response-opacity', '${this.llmResponseOpacity / 100}');
+            }
+          })()`
+        ).catch((error) => {
+          logger.warn('Could not apply LLM response opacity to page', { error: error.message });
+        });
+      }
+    }
+    return this.llmResponseOpacity;
+  }
+
+  getLLMResponseOpacity() {
+    return this.llmResponseOpacity;
+  }
+
+  setWorkspaceResponseVisible(visible) {
+    if (!this.isTabbedWorkspace) return;
+    const workspace = this.windows.get('main');
+    if (!workspace || workspace.isDestroyed()) return;
+    workspace.webContents.send('workspace-response-visibility', Boolean(visible));
+  }
+
   showLLMLoading() {
     if (this.isScreenBeingShared) {
       logger.warn('LLM loading blocked due to screen sharing mode');
@@ -1313,6 +1210,10 @@ class WindowManager {
     if (llmWindow) {
       logger.debug('Showing LLM loading state');
       llmWindow.webContents.send('show-loading');
+      if (this.isTabbedWorkspace) {
+        this.setWorkspaceResponseVisible(true);
+        this.selectWorkspaceTab('chat-answer');
+      }
       this.showOnCurrentDesktop(llmWindow);
       
       // Position bound windows when LLM loading is shown
@@ -1328,7 +1229,7 @@ class WindowManager {
 
   hideLLMResponse() {
     const llmWindow = this.windows.get('llmResponse');
-    if (llmWindow) {
+    if (llmWindow && !this.isTabbedWorkspace) {
       llmWindow.hide();
     }
   }
@@ -1338,6 +1239,11 @@ class WindowManager {
 
     const settingsWindow = this.windows.get('settings');
     if (settingsWindow) {
+      if (this.isTabbedWorkspace) {
+        this.showOnCurrentDesktop(settingsWindow);
+        settingsWindow.webContents.send('settings-window-shown');
+        return;
+      }
       this.showOnCurrentDesktop(settingsWindow);
       this.centerWindow(settingsWindow); // This now positions at top-center
       
@@ -1353,7 +1259,19 @@ class WindowManager {
   hideSettings() {
     const settingsWindow = this.windows.get('settings');
     if (settingsWindow) {
+      if (this.isTabbedWorkspace) {
+        this.selectWorkspaceTab('chat-answer');
+        return;
+      }
       settingsWindow.hide();
+    }
+  }
+
+  selectWorkspaceTab(tab) {
+    if (!this.isTabbedWorkspace) return;
+    const workspace = this.windows.get('main');
+    if (workspace && !workspace.isDestroyed()) {
+      workspace.webContents.send('workspace-select-tab', tab);
     }
   }
 
@@ -1395,6 +1313,7 @@ class WindowManager {
   }
 
   expandLLMWindow(contentMetrics = null) {
+    if (this.isTabbedWorkspace) return;
     const llmWindow = this.windows.get('llmResponse');
     if (!llmWindow || this.isScreenBeingShared) return;
 
@@ -1463,7 +1382,7 @@ class WindowManager {
   broadcastToAllWindows(channel, data) {
     const windowStates = {};
     
-    this.windows.forEach((window, type) => {
+    this.forEachWindow((window, type) => {
       if (!window.isDestroyed()) {
         window.webContents.send(channel, data);
         windowStates[type] = {
@@ -1489,6 +1408,15 @@ class WindowManager {
 
   getWindow(type) {
     return this.windows.get(type);
+  }
+
+  forEachWindow(callback) {
+    const visited = new Set();
+    this.windows.forEach((window, type) => {
+      if (visited.has(window)) return;
+      visited.add(window);
+      callback(window, type);
+    });
   }
 
   getActiveWindow() {
@@ -1518,7 +1446,7 @@ class WindowManager {
   }
 
   destroyAllWindows() {
-    this.windows.forEach((window, type) => {
+    this.forEachWindow((window, type) => {
       logger.debug('Destroying window', { type });
       if (!window.isDestroyed()) {
         window.destroy();
@@ -1607,6 +1535,18 @@ class WindowManager {
     if (!this.currentDisplay || this.isScreenBeingShared) return;
 
     const { x: displayX, y: displayY, width: displayWidth, height: displayHeight } = this.currentDisplay.workArea;
+    if (this.isTabbedWorkspace) {
+      const workspace = this.windows.get('main');
+      if (workspace && !workspace.isDestroyed()) {
+        const [width, height] = workspace.getSize();
+        workspace.setPosition(
+          Math.round(displayX + (displayWidth - width) / 2),
+          Math.round(displayY + (displayHeight - height) / 2)
+        );
+        if (workspace.isVisible()) this.showOnCurrentDesktop(workspace);
+      }
+      return;
+    }
     
     // Handle bound windows specially
     if (this.bindWindows) {
@@ -1779,6 +1719,7 @@ class WindowManager {
   showChatWindow() {
     const chatWindow = this.windows.get('chat');
     if (chatWindow && !chatWindow.isDestroyed()) {
+      if (this.isTabbedWorkspace) this.selectWorkspaceTab('chat-answer');
       this.showOnCurrentDesktop(chatWindow);
       logger.debug('Chat window shown');
     }
@@ -1787,6 +1728,11 @@ class WindowManager {
   hideChatWindow() {
     const chatWindow = this.windows.get('chat');
     if (chatWindow && !chatWindow.isDestroyed()) {
+      if (this.isTabbedWorkspace) {
+        chatWindow.hide();
+        this.isVisible = false;
+        return;
+      }
       chatWindow.hide();
       logger.debug('Chat window hidden');
     }
@@ -1808,7 +1754,7 @@ class WindowManager {
   }
 
   broadcastSkillChange(skill) {
-    this.windows.forEach((window, type) => {
+    this.forEachWindow((window, type) => {
       if (!window.isDestroyed()) {
         window.webContents.send('skill-changed', { skill });
       }

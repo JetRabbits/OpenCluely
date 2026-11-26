@@ -6,7 +6,7 @@ class PromptLoader {
     this.prompts = new Map();
     this.promptsLoaded = false;
     this.skillPromptSent = new Set();
-    // Focus only on DSA
+    // Programming skills with dedicated prompt files.
     this.skillsRequiringProgrammingLanguage = ['dsa'];
   }
 
@@ -28,7 +28,7 @@ class PromptLoader {
       for (const file of files) {
         if (file.endsWith('.md')) {
           const skillName = path.basename(file, '.md');
-          if (skillName !== 'dsa') continue; // only keep DSA
+          if (!['dsa', 'react'].includes(skillName)) continue;
           const filePath = path.join(promptsDir, file);
           const promptContent = fs.readFileSync(filePath, 'utf8');
           
@@ -325,6 +325,10 @@ STRICT REQUIREMENTS:
     // Map common variations to standard names
     const skillMap = {
       'dsa': 'dsa',
+      'react': 'react',
+      'react-js': 'react',
+      'reactjs': 'react',
+      'react-javascript': 'react',
       'data-structures': 'dsa',
       'algorithms': 'dsa',
       'data-structures-algorithms': 'dsa',
@@ -368,7 +372,7 @@ STRICT REQUIREMENTS:
     if (!this.promptsLoaded) {
       this.loadPrompts();
     }
-    return ['dsa'];
+    return ['dsa', 'react'];
   }
 
   /**

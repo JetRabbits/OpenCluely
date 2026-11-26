@@ -464,6 +464,24 @@
         background: rgba(255, 255, 255, 0.25);
         color: rgba(255, 255, 255, 1);
       }
+      .force-answer-button {
+        background: rgba(91, 164, 255, 0.28);
+        border: 1px solid rgba(91, 164, 255, 0.45);
+        border-radius: 6px;
+        padding: 6px 10px;
+        color: #d8eaff;
+        cursor: pointer;
+        transition: all 0.2s;
+        -webkit-app-region: no-drag;
+      }
+      .force-answer-button:hover:not(:disabled) {
+        background: rgba(91, 164, 255, 0.45);
+        color: #fff;
+      }
+      .force-answer-button:disabled {
+        opacity: 0.5;
+        cursor: wait;
+      }
       .status-message {
         text-align: center;
         color: rgba(255, 255, 255, 0.7);
@@ -540,6 +558,10 @@
         opacity: 0.5;
       }
       .non-interactive .send-button {
+        pointer-events: none;
+        opacity: 0.5;
+      }
+      .non-interactive .force-answer-button {
         pointer-events: none;
         opacity: 0.5;
       }
@@ -704,6 +726,9 @@
           <button class="mic-button" id="micButton">
             <i class="fas fa-microphone"></i>
           </button>
+          <button class="force-answer-button" id="forceAnswerButton" title="Ask AI to answer the latest transcription" aria-label="Ask AI to answer the latest transcription">
+            <i class="fas fa-wand-magic-sparkles"></i>
+          </button>
           <button class="send-button" id="sendButton">
             <i class="fas fa-paper-plane"></i>
           </button>
@@ -729,6 +754,7 @@
       const messageInput = document.getElementById('messageInput');
       const sendButton = document.getElementById('sendButton');
       const micButton = document.getElementById('micButton');
+      const forceAnswerButton = document.getElementById('forceAnswerButton');
       const chatContainer = document.getElementById('chatContainer');
       const listeningIndicator = document.getElementById('listeningIndicator');
       const listeningDuration = document.getElementById('listeningDuration');
@@ -989,6 +1015,14 @@
         }
         if (micButton) {
           micButton.classList.add('recording');
+          const icon = micButton.querySelector('i');
+          if (icon) {
+            icon.classList.remove('fa-microphone');
+            icon.classList.add('fa-stop');
+          }
+          micButton.setAttribute('aria-pressed', 'true');
+          micButton.title = 'Stop recording';
+          micButton.setAttribute('aria-label', 'Stop recording');
         }
 
         showListeningAnimation();
@@ -1002,6 +1036,14 @@
         }
         if (micButton) {
           micButton.classList.remove('recording');
+          const icon = micButton.querySelector('i');
+          if (icon) {
+            icon.classList.remove('fa-stop');
+            icon.classList.add('fa-microphone');
+          }
+          micButton.setAttribute('aria-pressed', 'false');
+          micButton.title = 'Start recording';
+          micButton.setAttribute('aria-label', 'Start recording');
         }
 
         hideListeningAnimation();
@@ -1171,12 +1213,6 @@
         whysperAPI.onSpeechStatus((event, data) => {
           if (data && data.status) {
             addMessage(data.status, 'system');
-
-            if (data.status.includes('started') || data.status.includes('Recording')) {
-              handleRecordingStarted();
-            } else if (data.status.includes('stopped') || data.status.includes('ended')) {
-              handleRecordingStopped();
-            }
           }
         });
 
@@ -1238,6 +1274,26 @@
             }
           } catch (error) {
             addMessage("Error in recognizing speech", 'error');
+          }
+        });
+      }
+
+      if (forceAnswerButton) {
+        forceAnswerButton.addEventListener('click', async () => {
+          if (!whysperAPI || !whysperAPI.requestAnswerFromTranscription) {
+            addMessage('AI answer request is unavailable.', 'error');
+            return;
+          }
+          forceAnswerButton.disabled = true;
+          try {
+            const result = await whysperAPI.requestAnswerFromTranscription();
+            if (!result?.success) {
+              addMessage(result?.message || 'Could not request an AI answer.', 'system');
+            }
+          } catch (error) {
+            addMessage(`Could not request an AI answer: ${error.message}`, 'error');
+          } finally {
+            forceAnswerButton.disabled = false;
           }
         });
       }

@@ -8,10 +8,11 @@ INSTALL_SYSTEM_DEPS=0
 SETUP_WHISPER=1
 WHISPER_MODEL="${WHISPER_MODEL:-base}"
 WHISPER_LANGUAGE="${WHISPER_LANGUAGE:-en}"
-WHISPER_SEGMENT_MS="${WHISPER_SEGMENT_MS:-4000}"
-WHISPER_VENV_DIR=".venv-whisper"
-WHISPER_MODEL_DIR=".whisper-models"
+WHISPER_SEGMENT_MS="${WHISPER_SEGMENT_MS:-8000}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONFIG_DIR="${HOME}/.config/opencluely"
+WHISPER_VENV_DIR="${CONFIG_DIR}/.venv-whisper"
+WHISPER_MODEL_DIR="${CONFIG_DIR}/.whisper-models"
 OS_NAME="unknown"
 PLATFORM_BUILD_SCRIPT="build"
 PYTHON_BIN="python3"
@@ -49,7 +50,7 @@ Environment variables:
   GEMINI_API_KEY          If provided, writes into .env
   WHISPER_MODEL           Whisper model to configure (default: turbo)
   WHISPER_LANGUAGE        Whisper language to configure (default: en)
-  WHISPER_SEGMENT_MS      Segment size in ms (default: 4000)
+  WHISPER_SEGMENT_MS      Segment size in ms (default: 8000)
 
 Example:
   GEMINI_API_KEY=your_key_here ./setup.sh --install-system-deps
@@ -230,6 +231,7 @@ setup_whisper_env() {
 
   require_command "$PYTHON_BIN" "Python 3 is required for local Whisper setup."
 
+  mkdir -p "$CONFIG_DIR"
   if [[ ! -d "$WHISPER_VENV_DIR" ]]; then
     echo "Creating Whisper virtual environment at $WHISPER_VENV_DIR"
     "$PYTHON_BIN" -m venv "$WHISPER_VENV_DIR"

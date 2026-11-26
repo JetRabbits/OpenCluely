@@ -16,8 +16,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const whisperCaptureModeSelect = document.getElementById('whisperCaptureMode');
     const whisperResponseTargetSelect = document.getElementById('whisperResponseTarget');
     const whisperSegmentMsInput = document.getElementById('whisperSegmentMs');
+    const whisperSilenceHangoverMsInput = document.getElementById('whisperSilenceHangoverMs');
+    const whisperMaxUtteranceMsInput = document.getElementById('whisperMaxUtteranceMs');
     const geminiKeyInput = document.getElementById('geminiKey');
+    const aiProviderSelect = document.getElementById('aiProvider');
+    const openaiKeyInput = document.getElementById('openaiKey');
+    const openaiModelInput = document.getElementById('openaiModel');
+    const ollamaModelInput = document.getElementById('ollamaModel');
+    const ollamaBaseUrlInput = document.getElementById('ollamaBaseUrl');
+    const autoAnswerEnabledInput = document.getElementById('autoAnswerEnabled');
     const windowGapInput = document.getElementById('windowGap');
+    const llmResponseOpacityInput = document.getElementById('llmResponseOpacity');
+    const llmResponseOpacityValue = document.getElementById('llmResponseOpacityValue');
     const codingLanguageSelect = document.getElementById('codingLanguage');
     const activeSkillSelect = document.getElementById('activeSkill');
     const iconGrid = document.getElementById('iconGrid');
@@ -86,9 +96,21 @@ document.addEventListener('DOMContentLoaded', () => {
         if (whisperDeviceSelect) whisperDeviceSelect.value = settings.whisperDevice || 'auto';
         if (whisperCaptureModeSelect) whisperCaptureModeSelect.value = settings.whisperCaptureMode || 'vad';
         if (whisperResponseTargetSelect) whisperResponseTargetSelect.value = settings.whisperResponseTarget || 'both';
-        if (whisperSegmentMsInput) whisperSegmentMsInput.value = settings.whisperSegmentMs || '';
+        if (whisperSegmentMsInput) whisperSegmentMsInput.value = settings.whisperSegmentMs || '8000';
+        if (whisperSilenceHangoverMsInput) whisperSilenceHangoverMsInput.value = settings.whisperSilenceHangoverMs || '700';
+        if (whisperMaxUtteranceMsInput) whisperMaxUtteranceMsInput.value = settings.whisperMaxUtteranceMs || '30000';
         if (geminiKeyInput) geminiKeyInput.value = settings.geminiKey || '';
+        if (aiProviderSelect) aiProviderSelect.value = settings.aiProvider || 'gemini';
+        if (openaiKeyInput) openaiKeyInput.value = settings.openaiKey || '';
+        if (openaiModelInput) openaiModelInput.value = settings.openaiModel || 'gpt-4o-mini';
+        if (ollamaModelInput) ollamaModelInput.value = settings.ollamaModel || 'llama3.2';
+        if (ollamaBaseUrlInput) ollamaBaseUrlInput.value = settings.ollamaBaseUrl || 'http://127.0.0.1:11434';
+        if (autoAnswerEnabledInput) autoAnswerEnabledInput.checked = settings.autoAnswerEnabled !== false;
         if (windowGapInput) windowGapInput.value = settings.windowGap || '';
+        if (llmResponseOpacityInput) {
+            llmResponseOpacityInput.value = settings.llmResponseOpacity || '100';
+            if (llmResponseOpacityValue) llmResponseOpacityValue.textContent = `${llmResponseOpacityInput.value}%`;
+        }
 
         // Set C++ as default if no coding language is specified
         if (codingLanguageSelect) {
@@ -146,8 +168,17 @@ document.addEventListener('DOMContentLoaded', () => {
         if (whisperCaptureModeSelect) settings.whisperCaptureMode = whisperCaptureModeSelect.value;
         if (whisperResponseTargetSelect) settings.whisperResponseTarget = whisperResponseTargetSelect.value;
         if (whisperSegmentMsInput) settings.whisperSegmentMs = whisperSegmentMsInput.value;
+        if (whisperSilenceHangoverMsInput) settings.whisperSilenceHangoverMs = whisperSilenceHangoverMsInput.value;
+        if (whisperMaxUtteranceMsInput) settings.whisperMaxUtteranceMs = whisperMaxUtteranceMsInput.value;
         if (geminiKeyInput) settings.geminiKey = geminiKeyInput.value;
+        if (aiProviderSelect) settings.aiProvider = aiProviderSelect.value;
+        if (openaiKeyInput) settings.openaiKey = openaiKeyInput.value;
+        if (openaiModelInput) settings.openaiModel = openaiModelInput.value;
+        if (ollamaModelInput) settings.ollamaModel = ollamaModelInput.value;
+        if (ollamaBaseUrlInput) settings.ollamaBaseUrl = ollamaBaseUrlInput.value;
+        if (autoAnswerEnabledInput) settings.autoAnswerEnabled = autoAnswerEnabledInput.checked;
         if (windowGapInput) settings.windowGap = windowGapInput.value;
+        if (llmResponseOpacityInput) settings.llmResponseOpacity = llmResponseOpacityInput.value;
         if (codingLanguageSelect) settings.codingLanguage = codingLanguageSelect.value;
         if (activeSkillSelect) settings.activeSkill = activeSkillSelect.value;
         
@@ -179,7 +210,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (input) input.disabled = provider !== 'azure';
         });
         [whisperCommandInput, whisperModelInput, whisperLanguageInput, whisperDeviceSelect,
-            whisperCaptureModeSelect, whisperResponseTargetSelect, whisperSegmentMsInput].forEach(input => {
+            whisperCaptureModeSelect, whisperResponseTargetSelect, whisperSegmentMsInput,
+            whisperSilenceHangoverMsInput, whisperMaxUtteranceMsInput].forEach(input => {
             if (input) input.disabled = provider !== 'whisper';
         });
     };
@@ -195,8 +227,17 @@ document.addEventListener('DOMContentLoaded', () => {
         whisperCaptureModeSelect,
         whisperResponseTargetSelect,
         whisperSegmentMsInput,
+        whisperSilenceHangoverMsInput,
+        whisperMaxUtteranceMsInput,
         geminiKeyInput,
-        windowGapInput
+        aiProviderSelect,
+        openaiKeyInput,
+        openaiModelInput,
+        ollamaModelInput,
+        ollamaBaseUrlInput,
+        autoAnswerEnabledInput,
+        windowGapInput,
+        llmResponseOpacityInput
     ];
 
     inputs.forEach(input => {
@@ -205,6 +246,16 @@ document.addEventListener('DOMContentLoaded', () => {
             input.addEventListener('blur', saveSettings);
         }
     });
+
+    if (llmResponseOpacityInput && llmResponseOpacityValue) {
+        llmResponseOpacityInput.addEventListener('input', () => {
+            llmResponseOpacityValue.textContent = `${llmResponseOpacityInput.value}%`;
+            if (window.electronAPI && window.electronAPI.previewLLMResponseOpacity) {
+                window.electronAPI.previewLLMResponseOpacity(llmResponseOpacityInput.value)
+                    .catch(error => console.error('Could not preview response opacity:', error));
+            }
+        });
+    }
 
     if (speechProviderSelect) {
         speechProviderSelect.addEventListener('change', () => {

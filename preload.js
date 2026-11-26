@@ -1,5 +1,28 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
+const workspaceRelayMarker = '__opencluelyWorkspaceRelay';
+const isSubFrame = process.isMainFrame === false;
+
+function onIpc(channel, callback) {
+  if (!isSubFrame) {
+    ipcRenderer.on(channel, callback);
+    return () => ipcRenderer.removeListener(channel, callback);
+  }
+
+  const listener = (event) => {
+    const message = event.data;
+    if (event.source !== window.parent ||
+        !message ||
+        message[workspaceRelayMarker] !== true ||
+        message.channel !== channel) {
+      return;
+    }
+    callback({ sender: null }, ...(Array.isArray(message.args) ? message.args : []));
+  };
+  window.addEventListener('message', listener);
+  return () => window.removeEventListener('message', listener);
+}
+
 // Expose protected methods that allow the renderer process to use
 // the ipcRenderer without exposing the entire object
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -11,6 +34,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   stopSpeechRecognition: () => ipcRenderer.invoke('stop-speech-recognition'),
   sendAudioChunk: (buffer) => ipcRenderer.send('audio-chunk', { buffer }),
   getSpeechAvailability: () => ipcRenderer.invoke('get-speech-availability'),
+  ensureMicrophoneAccess: () => ipcRenderer.invoke('ensure-microphone-access'),
   
   // Window management
   showAllWindows: () => ipcRenderer.invoke('show-all-windows'),
@@ -29,6 +53,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   clearSessionMemory: () => ipcRenderer.invoke('clear-session-memory'),
   formatSessionHistory: () => ipcRenderer.invoke('format-session-history'),
   sendChatMessage: (text) => ipcRenderer.invoke('send-chat-message', text),
+  requestAnswerFromTranscription: () => ipcRenderer.invoke('request-answer-from-transcription'),
   getSkillPrompt: (skillName) => ipcRenderer.invoke('get-skill-prompt', skillName),
   
   // Gemini LLM configuration
@@ -41,6 +66,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   hideSettings: () => ipcRenderer.invoke('hide-settings'),
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
+  previewLLMResponseOpacity: (percent) => ipcRenderer.invoke('preview-llm-response-opacity', percent),
 
   // First-run onboarding
   getFirstRunStatus: () => ipcRenderer.invoke('get-first-run-status'),
@@ -54,8 +80,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const wrapped = (_event, line) => {
       try { callback(line); } catch (e) { console.error('onInstallProgress error:', e); }
     };
-    ipcRenderer.on('install-progress', wrapped);
-    return () => ipcRenderer.removeListener('install-progress', wrapped);
+    return onIpc('install-progress', wrapped);
   },
   updateAppIcon: (iconKey) => ipcRenderer.invoke('update-app-icon', iconKey),
   updateActiveSkill: (skill) => ipcRenderer.invoke('update-active-skill', skill),
@@ -95,32 +120,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
   captureArea: (options) => ipcRenderer.invoke('capture-area', options),
   
   // Event listeners
-  onTranscriptionReceived: (callback) => ipcRenderer.on('transcription-received', callback),
-  onInterimTranscription: (callback) => ipcRenderer.on('interim-transcription', callback),
-  onSpeechStatus: (callback) => ipcRenderer.on('speech-status', callback),
-  onSpeechError: (callback) => ipcRenderer.on('speech-error', callback),
-  onSpeechAvailability: (callback) => ipcRenderer.on('speech-availability', callback),
-  onSessionEvent: (callback) => ipcRenderer.on('session-event', callback),
-  onSessionCleared: (callback) => ipcRenderer.on('session-cleared', callback),
-  onOcrCompleted: (callback) => ipcRenderer.on('ocr-completed', callback),
-  onOcrError: (callback) => ipcRenderer.on('ocr-error', callback),
-  onLlmResponse: (callback) => ipcRenderer.on('llm-response', callback),
-  onLlmError: (callback) => ipcRenderer.on('llm-error', callback),
-  onTranscriptionLlmResponse: (callback) => ipcRenderer.on('transcription-llm-response', callback),
-  onTranscriptionLlmResponseStart: (callback) => ipcRenderer.on('transcription-llm-response-start', callback),
-  onTranscriptionLlmResponseChunk: (callback) => ipcRenderer.on('transcription-llm-response-chunk', callback),
-  onOpenGeminiConfig: (callback) => ipcRenderer.on('open-gemini-config', callback),
-  onDisplayLlmResponse: (callback) => ipcRenderer.on('display-llm-response', callback),
-  onShowLoading: (callback) => ipcRenderer.on('show-loading', callback),
-  onSkillChanged: (callback) => ipcRenderer.on('skill-changed', callback),
-  onInteractionModeChanged: (callback) => ipcRenderer.on('interaction-mode-changed', callback),
-  onRecordingStarted: (callback) => ipcRenderer.on('recording-started', callback),
-  onRecordingStopped: (callback) => ipcRenderer.on('recording-stopped', callback),
-  onCodingLanguageChanged: (callback) => ipcRenderer.on('coding-language-changed', callback),
-  onMainWindowShown: (callback) => ipcRenderer.on('main-window-shown', callback),
+  onTranscriptionReceived: (callback) => onIpc('transcription-received', callback),
+  onInterimTranscription: (callback) => onIpc('interim-transcription', callback),
+  onSpeechStatus: (callback) => onIpc('speech-status', callback),
+  onSpeechError: (callback) => onIpc('speech-error', callback),
+  onSpeechAvailability: (callback) => onIpc('speech-availability', callback),
+  onSessionEvent: (callback) => onIpc('session-event', callback),
+  onSessionCleared: (callback) => onIpc('session-cleared', callback),
+  onOcrCompleted: (callback) => onIpc('ocr-completed', callback),
+  onOcrError: (callback) => onIpc('ocr-error', callback),
+  onLlmResponse: (callback) => onIpc('llm-response', callback),
+  onLlmError: (callback) => onIpc('llm-error', callback),
+  onTranscriptionLlmResponse: (callback) => onIpc('transcription-llm-response', callback),
+  onTranscriptionLlmResponseStart: (callback) => onIpc('transcription-llm-response-start', callback),
+  onTranscriptionLlmResponseChunk: (callback) => onIpc('transcription-llm-response-chunk', callback),
+  onOpenGeminiConfig: (callback) => onIpc('open-gemini-config', callback),
+  onDisplayLlmResponse: (callback) => onIpc('display-llm-response', callback),
+  onShowLoading: (callback) => onIpc('show-loading', callback),
+  onSkillChanged: (callback) => onIpc('skill-changed', callback),
+  onInteractionModeChanged: (callback) => onIpc('interaction-mode-changed', callback),
+  onRecordingStarted: (callback) => onIpc('recording-started', callback),
+  onRecordingStopped: (callback) => onIpc('recording-stopped', callback),
+  onCodingLanguageChanged: (callback) => onIpc('coding-language-changed', callback),
+  onMainWindowShown: (callback) => onIpc('main-window-shown', callback),
   
   // Generic receive method
-  receive: (channel, callback) => ipcRenderer.on(channel, callback),
+  receive: (channel, callback) => onIpc(channel, callback),
   
   // Remove listeners
   removeAllListeners: (channel) => ipcRenderer.removeAllListeners(channel)
@@ -154,7 +179,7 @@ contextBridge.exposeInMainWorld('api', {
             'recording-stopped'
         ];
         if (validChannels.includes(channel)) {
-            ipcRenderer.on(channel, (event, ...args) => func(...args));
+            onIpc(channel, (_event, ...args) => func(...args));
         }
     }
 });

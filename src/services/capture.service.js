@@ -38,13 +38,24 @@ class CaptureService {
       let finalImage = image;
       if (options.area && this._isValidArea(options.area)) {
         try {
-          finalImage = image.crop(options.area);
+          const imageSize = image.getSize();
+          const displaySize = metadata.displaySize || imageSize;
+          const scaleX = imageSize.width / displaySize.width;
+          const scaleY = imageSize.height / displaySize.height;
+          finalImage = image.crop({
+            x: Math.round(options.area.x * scaleX),
+            y: Math.round(options.area.y * scaleY),
+            width: Math.max(1, Math.round(options.area.width * scaleX)),
+            height: Math.max(1, Math.round(options.area.height * scaleY))
+          });
         } catch (e) {
           logger.warn('Crop failed, returning full image', { error: e.message, area: options.area });
         }
       }
 
-      const buffer = finalImage.toPNG();
+      // JPEG is substantially smaller than PNG for desktop screenshots and
+      // vision models do not need alpha/transparency for screen content.
+      const buffer = finalImage.toJPEG(86);
       logger.logPerformance('Screenshot capture', startTime, {
         bytes: buffer.length,
         dimensions: finalImage.getSize()
@@ -52,7 +63,7 @@ class CaptureService {
 
       return {
         imageBuffer: buffer,
-        mimeType: 'image/png',
+        mimeType: 'image/jpeg',
         metadata: {
           timestamp: new Date().toISOString(),
           source: metadata,
@@ -67,23 +78,27 @@ class CaptureService {
   async captureScreenshot(options = {}) {
     const targetDisplay = this._getTargetDisplay(options.displayId);
     const { width, height } = targetDisplay.size || { width: 1920, height: 1080 };
+    // Sending a full Retina desktop PNG to a vision model needlessly increases
+    // both capture work and upload latency. 1920x1200 keeps interview/code text
+    // legible while avoiding multi-megabyte screenshots.
+    const scale = Math.min(1, 1920 / width, 1200 / height);
+    const thumbnailSize = {
+      width: Math.max(1, Math.round(width * scale)),
+      height: Math.max(1, Math.round(height * scale))
+    };
 
     const sources = await desktopCapturer.getSources({
       types: ['screen'],
-      thumbnailSize: { width, height }
+      thumbnailSize
     });
 
     if (sources.length === 0) {
       throw new Error('No screen sources available for capture');
     }
 
-    // Find source matching the target display by comparing sizes as heuristic
-    let source = sources[0];
-    const match = sources.find(s => {
-      const size = s.thumbnail.getSize();
-      return size.width === width && size.height === height;
-    });
-    if (match) source = match;
+    // Match by display ID; thumbnails are now intentionally smaller than the
+    // physical display size, so comparing thumbnail dimensions is unreliable.
+    const source = sources.find(s => String(s.display_id) === String(targetDisplay.id)) || sources[0];
 
     const image = source.thumbnail;
     if (!image) throw new Error('Failed to capture screen thumbnail');
@@ -99,6 +114,7 @@ class CaptureService {
         displayId: targetDisplay.id,
         sourceName: source.name,
         dimensions: image.getSize(),
+        displaySize: targetDisplay.size || image.getSize(),
         captureTime: new Date().toISOString()
       }
     };
