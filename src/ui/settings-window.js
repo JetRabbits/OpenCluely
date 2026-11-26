@@ -20,6 +20,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const aiProviderSelect = document.getElementById('aiProvider');
     const openaiKeyInput = document.getElementById('openaiKey');
     const openaiModelInput = document.getElementById('openaiModel');
+    const openCodeModelSelect = document.getElementById('openCodeModel');
+    const openCodeModelsStatus = document.getElementById('openCodeModelsStatus');
+    const refreshOpenCodeModelsButton = document.getElementById('refreshOpenCodeModels');
     const ollamaModelInput = document.getElementById('ollamaModel');
     const ollamaBaseUrlInput = document.getElementById('ollamaBaseUrl');
     const autoAnswerEnabledInput = document.getElementById('autoAnswerEnabled');
@@ -41,9 +44,41 @@ document.addEventListener('DOMContentLoaded', () => {
         if (window.electronAPI && window.electronAPI.getSettings) {
             window.electronAPI.getSettings().then(settings => {
                 loadSettingsIntoUI(settings);
+                refreshOpenCodeModels(settings.openCodeModel);
             }).catch(error => {
                 console.error('Failed to get settings:', error);
             });
+        }
+    };
+
+    const refreshOpenCodeModels = async (selectedModel = openCodeModelSelect?.value) => {
+        if (!openCodeModelSelect || !window.electronAPI?.listOpenCodeModels) return;
+        if (openCodeModelsStatus) openCodeModelsStatus.textContent = 'Loading OpenCode model list…';
+        try {
+            const result = await window.electronAPI.listOpenCodeModels();
+            const models = Array.isArray(result?.models) ? result.models : [];
+            const selected = selectedModel || 'openai/gpt-6.1-terra-fast';
+            openCodeModelSelect.replaceChildren();
+            models.forEach(model => {
+                const option = document.createElement('option');
+                option.value = model;
+                option.textContent = model.replace(/^openai\//, '');
+                openCodeModelSelect.appendChild(option);
+            });
+            if (selected && !models.includes(selected)) {
+                const option = document.createElement('option');
+                option.value = selected;
+                option.textContent = `${selected.replace(/^openai\//, '')} (saved)`;
+                openCodeModelSelect.appendChild(option);
+            }
+            if (selected) openCodeModelSelect.value = selected;
+            if (openCodeModelsStatus) {
+                openCodeModelsStatus.textContent = result?.success
+                    ? `${models.length} OpenAI models found`
+                    : (result?.error || 'Could not load OpenCode models');
+            }
+        } catch (error) {
+            if (openCodeModelsStatus) openCodeModelsStatus.textContent = error.message;
         }
     };
 
@@ -68,6 +103,16 @@ document.addEventListener('DOMContentLoaded', () => {
         if (aiProviderSelect) aiProviderSelect.value = settings.aiProvider || 'gemini';
         if (openaiKeyInput) openaiKeyInput.value = settings.openaiKey || '';
         if (openaiModelInput) openaiModelInput.value = settings.openaiModel || 'gpt-4o-mini';
+        if (openCodeModelSelect) {
+            const selectedModel = settings.openCodeModel || 'openai/gpt-6.1-terra-fast';
+            if (![...openCodeModelSelect.options].some(option => option.value === selectedModel)) {
+                const option = document.createElement('option');
+                option.value = selectedModel;
+                option.textContent = `${selectedModel.replace(/^openai\//, '')} (saved)`;
+                openCodeModelSelect.appendChild(option);
+            }
+            openCodeModelSelect.value = selectedModel;
+        }
         if (ollamaModelInput) ollamaModelInput.value = settings.ollamaModel || 'llama3.2';
         if (ollamaBaseUrlInput) ollamaBaseUrlInput.value = settings.ollamaBaseUrl || 'http://127.0.0.1:11434';
         if (autoAnswerEnabledInput) autoAnswerEnabledInput.checked = settings.autoAnswerEnabled !== false;
@@ -139,6 +184,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (aiProviderSelect) settings.aiProvider = aiProviderSelect.value;
         if (openaiKeyInput) settings.openaiKey = openaiKeyInput.value;
         if (openaiModelInput) settings.openaiModel = openaiModelInput.value;
+        if (openCodeModelSelect) settings.openCodeModel = openCodeModelSelect.value;
         if (ollamaModelInput) settings.ollamaModel = ollamaModelInput.value;
         if (ollamaBaseUrlInput) settings.ollamaBaseUrl = ollamaBaseUrlInput.value;
         if (autoAnswerEnabledInput) settings.autoAnswerEnabled = autoAnswerEnabledInput.checked;
@@ -198,6 +244,7 @@ document.addEventListener('DOMContentLoaded', () => {
         aiProviderSelect,
         openaiKeyInput,
         openaiModelInput,
+        openCodeModelSelect,
         ollamaModelInput,
         ollamaBaseUrlInput,
         autoAnswerEnabledInput,
@@ -211,6 +258,10 @@ document.addEventListener('DOMContentLoaded', () => {
             input.addEventListener('blur', saveSettings);
         }
     });
+
+    if (refreshOpenCodeModelsButton) {
+        refreshOpenCodeModelsButton.addEventListener('click', () => refreshOpenCodeModels());
+    }
 
     if (llmResponseOpacityInput && llmResponseOpacityValue) {
         llmResponseOpacityInput.addEventListener('input', () => {

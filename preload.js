@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   showSettings: () => ipcRenderer.invoke('show-settings'),
   hideSettings: () => ipcRenderer.invoke('hide-settings'),
   getSettings: () => ipcRenderer.invoke('get-settings'),
+  listOpenCodeModels: () => ipcRenderer.invoke('list-opencode-models'),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
   previewLLMResponseOpacity: (percent) => ipcRenderer.invoke('preview-llm-response-opacity', percent),
 

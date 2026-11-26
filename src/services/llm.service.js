@@ -1,6 +1,8 @@
 const { GoogleGenAI } = require('@google/genai');
 const logger = require('../core/logger').createServiceLogger('LLM');
 const config = require('../core/config');
+const userSettings = require('../core/user-settings');
+const openCodeService = require('./opencode.service');
 const { promptLoader } = require('../../prompt-loader');
 
 class LLMService {
@@ -20,10 +22,10 @@ class LLMService {
       const apiKey = this.provider === 'openai'
         ? config.getApiKey('OPENAI')
         : config.getApiKey('GEMINI');
-      if (!['gemini', 'openai', 'ollama'].includes(this.provider)) {
+      if (!['gemini', 'openai', 'opencode', 'ollama'].includes(this.provider)) {
         throw new Error(`Unsupported AI provider: ${this.provider}`);
       }
-      if (this.provider !== 'ollama' && (!apiKey || apiKey === 'your-api-key-here')) {
+      if (!['ollama', 'opencode'].includes(this.provider) && (!apiKey || apiKey === 'your-api-key-here')) {
         this.isInitialized = false;
         logger.warn(`${this.provider} API key is not configured`);
         return;
@@ -31,9 +33,11 @@ class LLMService {
       this.client = this.provider === 'gemini' ? new GoogleGenAI({ apiKey }) : null;
       this.model = this.provider === 'openai'
         ? (process.env.OPENAI_MODEL || 'gpt-4o-mini')
-        : this.provider === 'ollama'
-          ? (process.env.OLLAMA_MODEL || 'llama3.2')
-          : config.get('llm.gemini.model');
+        : this.provider === 'opencode'
+          ? (userSettings.get('openCodeModel', openCodeService.DEFAULT_MODEL) || openCodeService.DEFAULT_MODEL)
+          : this.provider === 'ollama'
+            ? (process.env.OLLAMA_MODEL || 'llama3.2')
+            : config.get('llm.gemini.model');
       this.isInitialized = true;
       logger.info('AI provider initialized successfully', {
         provider: this.provider,
@@ -81,6 +85,9 @@ class LLMService {
   }
 
   async executeCompatibleRequest(request, onDelta = null) {
+    if (this.provider === 'opencode') {
+      return openCodeService.complete(request, this.model, onDelta);
+    }
     const isOllama = this.provider === 'ollama';
     const baseUrl = (isOllama
       ? process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434'
@@ -261,7 +268,7 @@ class LLMService {
 
       // Execute with retries/timeout - try alternative method first for network reliability
       let responseText;
-      const preferAlternative = !!config.get('llm.gemini.enableFallbackMethod');
+      const preferAlternative = this.provider === 'gemini' && !!config.get('llm.gemini.enableFallbackMethod');
       try {
         if (preferAlternative) {
           logger.debug('Attempting alternative HTTPS method first for reliability');
@@ -421,7 +428,7 @@ class LLMService {
 
       const geminiRequest = this.buildGeminiRequest(text, activeSkill, sessionMemory, programmingLanguage);
 
-      const preferAlternative = !!config.get('llm.gemini.enableFallbackMethod');
+      const preferAlternative = this.provider === 'gemini' && !!config.get('llm.gemini.enableFallbackMethod');
       let response;
       try {
         if (preferAlternative) {
@@ -556,7 +563,7 @@ class LLMService {
 
       const geminiRequest = this.buildIntelligentTranscriptionRequest(text, activeSkill, sessionMemory, programmingLanguage);
 
-      const preferAlternative = !!config.get('llm.gemini.enableFallbackMethod');
+      const preferAlternative = this.provider === 'gemini' && !!config.get('llm.gemini.enableFallbackMethod');
       let response;
       try {
         if (preferAlternative) {
@@ -1484,6 +1491,19 @@ Return only the candidate's answer or the exact [NO_RESPONSE] marker. Never expl
     }
 
     try {
+      if (this.provider === 'opencode') {
+        const startTime = Date.now();
+        const response = await openCodeService.complete({
+          contents: [{ role: 'user', parts: [{ text: 'Reply with exactly: OK' }] }]
+        }, this.model);
+        return {
+          success: true,
+          response,
+          latency: Date.now() - startTime,
+          model: this.model
+        };
+      }
+
       // First check network connectivity
       const networkCheck = await this.checkNetworkConnectivity();
       const hasNetworkIssues = networkCheck.tests.some(test => !test.success);

@@ -463,11 +463,12 @@
                     <div class="settings-item">
                         <div>
                             <div class="settings-item-label">AI Provider</div>
-                            <div class="settings-item-description">Choose Gemini, OpenAI, or a local Ollama model</div>
+                            <div class="settings-item-description">Choose Gemini, OpenAI API, OpenCode CLI, or a local Ollama model</div>
                         </div>
                         <select class="input-field" id="aiProvider">
                             <option value="gemini">Google Gemini</option>
                             <option value="openai">OpenAI</option>
+                            <option value="opencode">OpenCode CLI (OpenAI OAuth)</option>
                             <option value="ollama">Ollama (local)</option>
                         </select>
                     </div>
@@ -491,6 +492,21 @@
                             <div class="settings-item-description">Model identifier available to your OpenAI account</div>
                         </div>
                         <input type="text" class="input-field" id="openaiModel" placeholder="gpt-4o-mini">
+                    </div>
+                    <div class="settings-item">
+                        <div>
+                            <div class="settings-item-label">OpenCode OpenAI Model</div>
+                            <div class="settings-item-description">Uses the OpenAI OAuth login already configured in OpenCode</div>
+                            <div id="openCodeModelsStatus" class="settings-item-description" role="status"></div>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <select class="input-field" id="openCodeModel" aria-label="OpenCode OpenAI model" style="min-width:220px;">
+                                <option value="openai/gpt-6.1-terra-fast">gpt-6.1-terra-fast</option>
+                            </select>
+                            <button class="btn" id="refreshOpenCodeModels" type="button" title="Refresh model list" aria-label="Refresh OpenCode model list">
+                                <i class="fas fa-rotate"></i>
+                            </button>
+                        </div>
                     </div>
                     <div class="settings-item">
                         <div>

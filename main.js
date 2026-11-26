@@ -117,6 +117,7 @@ process.on("unhandledRejection", (reason) => {
 const captureService = require("./src/services/capture.service");
 const speechService = require("./src/services/speech.service");
 const llmService = require("./src/services/llm.service");
+const openCodeService = require("./src/services/opencode.service");
 
 // Managers
 const windowManager = require("./src/managers/window.manager");
@@ -284,6 +285,11 @@ class ApplicationController {
 
       this.starting = false;
       this.isReady = true;
+      if (llmService.provider === "opencode") {
+        openCodeService.startServer().catch(error => {
+          logger.warn("Could not warm up OpenCode API server", { error: error.message });
+        });
+      }
 
       // Launch the onboarding wizard if this is the first run.
       if (this.isFirstRun) {
@@ -837,6 +843,7 @@ class ApplicationController {
     ipcMain.handle("get-settings", () => {
       return this.getSettings();
     });
+    ipcMain.handle("list-opencode-models", () => openCodeService.listModels());
 
     // First-run onboarding status — renderer can query to know whether
     // to show the welcome banner / prompt for API-key entry.
@@ -1786,6 +1793,7 @@ class ApplicationController {
   onWillQuit() {
     globalShortcut.unregisterAll();
     speechService.shutdown();
+    openCodeService.shutdown();
     windowManager.destroyAllWindows();
 
     const sessionStats = sessionManager.getMemoryUsage();
@@ -1821,6 +1829,7 @@ class ApplicationController {
       aiProvider: process.env.AI_PROVIDER || "gemini",
       openaiKey: process.env.OPENAI_API_KEY || "",
       openaiModel: process.env.OPENAI_MODEL || "gpt-4o-mini",
+      openCodeModel: userSettings.get("openCodeModel", openCodeService.DEFAULT_MODEL),
       ollamaModel: process.env.OLLAMA_MODEL || "llama3.2",
       ollamaBaseUrl: process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434",
       autoAnswerEnabled: process.env.AUTO_ANSWER_ENABLED !== "false",
@@ -1889,8 +1898,14 @@ class ApplicationController {
       // The settings UI is now the source of truth for these values.
       // Writing to .env ensures they survive app restarts and are picked
       // up the next time the app boots.
-      if (["gemini", "openai", "ollama"].includes(settings.aiProvider)) {
+      if (["gemini", "openai", "opencode", "ollama"].includes(settings.aiProvider)) {
         envUpdates.AI_PROVIDER = settings.aiProvider;
+      }
+      if (settings.openCodeModel !== undefined) {
+        const model = String(settings.openCodeModel);
+        if (/^openai\/[A-Za-z0-9._:-]+$/.test(model)) {
+          userSettings.set("openCodeModel", model);
+        }
       }
       if (settings.openaiKey !== undefined) envUpdates.OPENAI_API_KEY = settings.openaiKey;
       if (settings.openaiModel !== undefined) envUpdates.OPENAI_MODEL = settings.openaiModel;
@@ -1972,12 +1987,17 @@ class ApplicationController {
       // connection button in the onboarding wizard fails with
       // "Service not initialized" because the client was first created
       // at app startup, before any key was set.
-      const aiConfigurationChanged = ["aiProvider", "geminiKey", "openaiKey", "openaiModel",
+      const aiConfigurationChanged = ["aiProvider", "geminiKey", "openaiKey", "openaiModel", "openCodeModel",
         "ollamaModel", "ollamaBaseUrl"].some(key => settings[key] !== undefined);
       if (aiConfigurationChanged) {
         try {
           llmService.initializeClient();
-          logger.info("LLM service reinitialized after Gemini key update");
+          logger.info("LLM service reinitialized after AI configuration update");
+          if (llmService.provider === "opencode") {
+            openCodeService.startServer().catch(error => {
+              logger.warn("Could not start OpenCode API server", { error: error.message });
+            });
+          }
         } catch (e) {
           logger.warn("Failed to reinitialize LLM service after Gemini key update", {
             error: e.message
