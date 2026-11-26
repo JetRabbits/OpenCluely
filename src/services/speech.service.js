@@ -386,6 +386,7 @@ const { spawn, spawnSync } = require('child_process');
 const { EventEmitter } = require('events');
 const logger = require('../core/logger').createServiceLogger('SPEECH');
 const config = require('../core/config');
+const userSettings = require('../core/user-settings');
 const WhisperWorkerService = require('./whisper-worker.service');
 
 let sdk = null;
@@ -1291,7 +1292,11 @@ class SpeechService extends EventEmitter {
   }
 
   _getWhisperLanguage() {
-    return this._getSetting('whisperLanguage') || process.env.WHISPER_LANGUAGE || config.get('speech.whisper.language') || 'auto';
+    return this._getSetting('whisperLanguage') ||
+      userSettings.get('whisperLanguage') ||
+      process.env.WHISPER_LANGUAGE ||
+      config.get('speech.whisper.language') ||
+      'auto';
   }
 
   _getWhisperSegmentMs() {

@@ -1833,13 +1833,17 @@ class ApplicationController {
       ollamaModel: process.env.OLLAMA_MODEL || "llama3.2",
       ollamaBaseUrl: process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434",
       autoAnswerEnabled: process.env.AUTO_ANSWER_ENABLED !== "false",
+      responseLanguage: userSettings.get(
+        "responseLanguage",
+        String(process.env.WHISPER_LANGUAGE || "").toLowerCase().startsWith("en") ? "en" : "ru"
+      ),
 
       speechProvider: speechService.provider || "whisper",
       azureKey: process.env.AZURE_SPEECH_KEY || "",
       azureRegion: process.env.AZURE_SPEECH_REGION || "",
       whisperCommand: process.env.WHISPER_COMMAND || "",
       whisperModel: process.env.WHISPER_MODEL || "small",
-      whisperLanguage: process.env.WHISPER_LANGUAGE || "auto",
+      whisperLanguage: userSettings.get("whisperLanguage", process.env.WHISPER_LANGUAGE || "auto"),
       whisperDevice: process.env.WHISPER_DEVICE || "auto",
       whisperCaptureMode: process.env.WHISPER_CAPTURE_MODE ||
         (process.env.WHISPER_MANUAL_CAPTURE === "true" ? "manual" : "vad"),
@@ -1881,6 +1885,14 @@ class ApplicationController {
         this.updateAppIcon(settings.selectedIcon);
       }
       const envUpdates = {};
+      let speechLanguageChanged = false;
+      if (settings.responseLanguage !== undefined) {
+        const responseLanguage = settings.responseLanguage === "en" ? "en" : "ru";
+        userSettings.set("responseLanguage", responseLanguage);
+        userSettings.set("whisperLanguage", responseLanguage);
+        speechService.updateSettings({ whisperLanguage: responseLanguage });
+        speechLanguageChanged = true;
+      }
       if (settings.windowGap !== undefined) {
         const gap = Number(settings.windowGap);
         if (Number.isFinite(gap)) windowManager.setWindowGap(gap);
@@ -2043,6 +2055,7 @@ class ApplicationController {
 
       logger.info("Settings saved successfully", {
         ...settings,
+        speechLanguageChanged,
         persistedEnvKeys: persistedKeys
       });
       return { success: true, persistedEnvKeys: persistedKeys };

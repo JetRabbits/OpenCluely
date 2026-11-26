@@ -272,6 +272,7 @@ class MainWindowUI {
         this.settingsIndicator = document.getElementById('settingsIndicator'); // Optional
         this.responseOpacitySlider = document.getElementById('responseOpacitySlider');
         this.responseOpacityValue = document.getElementById('responseOpacityValue');
+        this.responseLanguageSelect = document.getElementById('responseLanguageSelect');
         this.micButton = document.getElementById('micButton');
     this.infoButton = document.getElementById('infoButton');
     this.shortcutsPopover = document.getElementById('shortcutsPopover');
@@ -329,6 +330,21 @@ class MainWindowUI {
                     window.electronAPI.saveSettings({
                         llmResponseOpacity: this.responseOpacitySlider.value
                     }).catch(error => logger.warn('Could not save response opacity', { error: error.message }));
+                }
+            });
+        }
+
+        if (this.responseLanguageSelect) {
+            if (window.electronAPI && window.electronAPI.getSettings) {
+                window.electronAPI.getSettings().then(settings => {
+                    this.responseLanguageSelect.value = settings.responseLanguage === 'en' ? 'en' : 'ru';
+                }).catch(error => logger.warn('Could not load answer language setting', { error: error.message }));
+            }
+            this.responseLanguageSelect.addEventListener('change', () => {
+                if (window.electronAPI && window.electronAPI.saveSettings) {
+                    window.electronAPI.saveSettings({
+                        responseLanguage: this.responseLanguageSelect.value
+                    }).catch(error => logger.warn('Could not save answer language setting', { error: error.message }));
                 }
             });
         }

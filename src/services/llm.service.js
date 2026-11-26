@@ -51,6 +51,23 @@ class LLMService {
     }
   }
 
+  applyResponseLanguage(request) {
+    const language = userSettings.get('responseLanguage', 'ru') === 'en' ? 'English' : 'Russian';
+    const marker = `OpenCluely response language: ${language}`;
+    const existingParts = request.systemInstruction?.parts || [];
+    const existingText = existingParts.map(part => part.text || '').join('\n');
+    if (existingText.includes(marker)) return request;
+
+    const instruction = language === 'English'
+      ? `${marker}. Write every natural-language part of the answer in English.`
+      : `${marker}. Пиши весь естественный текст ответа на русском языке.`;
+    request.systemInstruction = {
+      ...(request.systemInstruction || {}),
+      parts: [...existingParts, { text: instruction }]
+    };
+    return request;
+  }
+
   getCompatibleMessages(request) {
     const systemText = request.systemInstruction?.parts?.map(part => part.text || '').join('\n') || '';
     const messages = [];
@@ -85,6 +102,7 @@ class LLMService {
   }
 
   async executeCompatibleRequest(request, onDelta = null) {
+    this.applyResponseLanguage(request);
     if (this.provider === 'opencode') {
       return openCodeService.complete(request, this.model, onDelta);
     }
@@ -929,6 +947,7 @@ Return only the candidate's answer or the exact [NO_RESPONSE] marker. Never expl
   }
 
   async executeRequest(geminiRequest) {
+    this.applyResponseLanguage(geminiRequest);
     if (this.provider !== 'gemini') {
       return this.executeCompatibleRequest(geminiRequest);
     }
@@ -1147,6 +1166,7 @@ Return only the candidate's answer or the exact [NO_RESPONSE] marker. Never expl
    * for each chunk.
    */
   async executeStreamingRequest(geminiRequest, onDelta) {
+    this.applyResponseLanguage(geminiRequest);
     if (this.provider !== 'gemini') {
       return this.executeCompatibleRequest(geminiRequest, onDelta);
     }
@@ -1641,6 +1661,7 @@ Return only the candidate's answer or the exact [NO_RESPONSE] marker. Never expl
   }
 
   async executeAlternativeRequest(geminiRequest) {
+    this.applyResponseLanguage(geminiRequest);
     if (this.provider !== 'gemini') {
       return this.executeCompatibleRequest(geminiRequest);
     }
